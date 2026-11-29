@@ -237,6 +237,16 @@ describe('create-key payload', () => {
     })
   })
 
+  it('lets a new key query the account balance, as the old console did', () => {
+    const payload = buildCreateKeyPayload({
+      name: 'k',
+      group: 'gpt-pro',
+      limit: '',
+      expiry: 'never',
+    })
+    expect(payload.allow_user_quota_query).toBe(true)
+  })
+
   it('converts a dollar limit and a 30-day expiry', () => {
     const payload = buildCreateKeyPayload(
       { name: 'x', group: 'gpt-pro', limit: '5', expiry: '30' },

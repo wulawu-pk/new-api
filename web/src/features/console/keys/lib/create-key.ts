@@ -64,7 +64,10 @@ export function buildCreateKeyPayload(
     model_limits_enabled: false,
     model_limits: '',
     allow_ips: '',
-    allow_user_quota_query: false,
+    // New keys may read the account balance through the read-only usage API;
+    // the old console's form defaulted this on and the backend does too (a
+    // request that omits the field stores true).
+    allow_user_quota_query: true,
     group: values.group,
     auto_groups: [],
     cross_group_retry: false,
