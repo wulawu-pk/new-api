@@ -61,6 +61,12 @@ const initialState: ThemeProviderState = {
 
 const ThemeContext = createContext<ThemeProviderState>(initialState)
 
+/** Browser UI colour per theme: the page background of the peroai palette. */
+const THEME_COLORS: Record<ResolvedTheme, string> = {
+  dark: '#121417',
+  light: '#f5f6f7',
+}
+
 function getSystemTheme(): ResolvedTheme {
   if (typeof window === 'undefined') return 'light'
   return window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -93,6 +99,9 @@ export function ThemeProvider({
       const nextResolvedTheme = theme === 'system' ? getSystemTheme() : theme
       root.classList.remove('light', 'dark')
       root.classList.add(nextResolvedTheme)
+      document
+        .querySelector("meta[name='theme-color']")
+        ?.setAttribute('content', THEME_COLORS[nextResolvedTheme])
       setResolvedTheme(nextResolvedTheme)
     }
 

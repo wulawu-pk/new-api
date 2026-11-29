@@ -299,3 +299,33 @@ describe('theme font selection', () => {
     expect(localStorage.getItem('newapi:theme:v1:font')).toBeNull()
   })
 })
+
+describe('peroai default theme', () => {
+  it('applies dark when nothing is saved, even on a light system', () => {
+    render(
+      <ThemeProvider defaultTheme='dark'>
+        <ThemeCustomizationProvider>
+          <ThemeControls />
+        </ThemeCustomizationProvider>
+      </ThemeProvider>
+    )
+
+    expect(document.documentElement).toHaveClass('dark')
+    expect(document.documentElement).not.toHaveClass('light')
+  })
+
+  it('applies a saved light preference over the dark default', () => {
+    localStorage.setItem('newapi:theme:v1:mode', 'light')
+
+    render(
+      <ThemeProvider defaultTheme='dark'>
+        <ThemeCustomizationProvider>
+          <ThemeControls />
+        </ThemeCustomizationProvider>
+      </ThemeProvider>
+    )
+
+    expect(document.documentElement).toHaveClass('light')
+    expect(document.documentElement).not.toHaveClass('dark')
+  })
+})

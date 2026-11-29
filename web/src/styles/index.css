@@ -26,9 +26,13 @@ For commercial licensing, please contact support@quantumnous.com
  * that activates it. Loaded globally so font-switching is instantaneous
  * with no FOUT once the variable is fetched. */
 @import '@fontsource-variable/lora';
+/* peroai v3 console fonts (Latin only; CJK uses the system font). */
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
 
 @import './theme.css';
 @import './theme-presets.css';
+@import './terminal.css';
 
 @layer base {
   :root {
@@ -120,6 +124,27 @@ For commercial licensing, please contact support@quantumnous.com
   /* Keep sticky headers stable while primitives lock body scrolling. */
   body[data-scroll-locked] {
     overflow: unset !important;
+  }
+
+  /* Edge draws its own reveal eye (and a clear ×) inside password fields
+   * once something is typed; PasswordInput has its own toggle, so the two
+   * eyes overlapped. Hide the browser's. */
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none;
+  }
+
+  /* Chrome paints autofilled fields with its own background (a pale blue,
+   * or slate blue in dark mode) through an !important UA rule, so a saved
+   * login turned the inputs blue. The UA colour arrives as a transition;
+   * delaying it indefinitely keeps the field's own background. */
+  input:autofill,
+  input:-webkit-autofill {
+    -webkit-text-fill-color: var(--foreground);
+    caret-color: var(--foreground);
+    transition:
+      background-color 0s 600000s,
+      color 0s 600000s;
   }
 
   /* Cursor pointer for buttons */

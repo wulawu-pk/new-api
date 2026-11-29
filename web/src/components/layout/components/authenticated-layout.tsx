@@ -16,12 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Outlet, useRouterState } from '@tanstack/react-router'
+
 import { CommandMenu } from '@/components/command-menu'
 import { AnimatedOutlet } from '@/components/page-transition'
 import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
+import { isConsolePath } from '@/features/console/lib/windows'
+import { ConsoleShell } from '@/features/console/shell/console-shell'
 import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -34,10 +38,23 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
-  const defaultOpen = getCookie('sidebar_state') !== 'false'
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
   const signedIn = useAuthStore((s) => !!s.auth.user)
-  // Unmount pages on sign-out, otherwise their queries refetch and toast "Session expired!" / "invalid access token"
+  // Unmount pages on sign-out, in both layouts. Otherwise their queries keep
+  // polling without credentials and toast "Session expired!". Every route
+  // under `_authenticated` needs a session (its beforeLoad redirects); the
+  // public pages (pricing, status, legal) render their own shell outside it.
   if (!signedIn) return null
+  // peroai v3: user pages render in the terminal console shell; admin pages
+  // keep the sidebar layout (re-coloured by the peroai preset).
+  if (isConsolePath(pathname)) {
+    return <ConsoleShell>{props.children ?? <Outlet />}</ConsoleShell>
+  }
+  return <SidebarLayout>{props.children}</SidebarLayout>
+}
+
+function SidebarLayout(props: AuthenticatedLayoutProps) {
+  const defaultOpen = getCookie('sidebar_state') !== 'false'
 
   return (
     <LayoutProvider>
