@@ -17,18 +17,62 @@ func isCompatibleChat(info *relaycommon.RelayInfo) bool {
 }
 
 func writeChatStreamObject(c *gin.Context, info *relaycommon.RelayInfo, response *dto.ChatCompletionsStreamResponse, upstream string) error {
-	if response.Usage == nil || !isCompatibleChat(info) {
+	if !isCompatibleChat(info) {
+		return helper.ObjectData(c, response)
+	}
+	// The typed stream choices already omit the field. Inspect the upstream
+	// choices for the audit even on chunks without usage.
+	source := cleanChatChoices(c, common.StringToByteSlice(upstream))
+	if response.Usage == nil {
 		return helper.ObjectData(c, response)
 	}
 	body, err := common.Marshal(response)
 	if err != nil {
 		return err
 	}
-	body, err = formattedChatBody(c, body, common.StringToByteSlice(upstream), false)
+	body, err = formattedChatBody(c, body, source, false)
 	if err != nil {
 		return err
 	}
 	return helper.StringData(c, string(body))
+}
+
+// Splice only affected choice objects into the wire copy. Walk each choices
+// array (including duplicate JSON members) and leave nested messages alone.
+func cleanChatChoices(c *gin.Context, body []byte) []byte {
+	const field = "native_finish_reason"
+	if !gjson.ValidBytes(body) {
+		return body
+	}
+	var out []byte
+	start := 0
+	gjson.ParseBytes(body).ForEach(func(key, choices gjson.Result) bool {
+		if key.String() != "choices" || !choices.IsArray() {
+			return true
+		}
+		choices.ForEach(func(_, choice gjson.Result) bool {
+			if !choice.IsObject() || !choice.Get(field).Exists() {
+				return true
+			}
+			clean := choice.Raw
+			for {
+				clean, _ = sjson.Delete(clean, field) // fixed, valid member path
+				if !gjson.Get(clean, field).Exists() {
+					break
+				}
+			}
+			relaycommon.GetChatSanitizeAudit(c).AddDroppedField(field)
+			out = append(out, body[start:choice.Index]...)
+			out = append(out, clean...)
+			start = choice.Index + len(choice.Raw)
+			return true
+		})
+		return true
+	})
+	if out == nil {
+		return body
+	}
+	return append(out, body[start:]...)
 }
 
 func cleanChatBody(c *gin.Context, body []byte) []byte {
