@@ -99,6 +99,7 @@ export async function patchApiKey(
     unlimited_quota?: boolean
     expected_remain_quota?: number
     expected_unlimited_quota?: boolean
+    allow_user_quota_query?: boolean
   }
 ): Promise<ApiResponse<ApiKey> & { code?: string }> {
   const res = await api.patch(`/api/token/${id}`, data)
