@@ -194,6 +194,18 @@ func CriticalRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+// ReadOnlyQueryRateLimit guards read-only, token-authenticated query endpoints
+// (per-key quota lookup, per-key usage logs). Clients poll them on a timer, so
+// they get their own budget: the critical bucket above is 20 requests per 20
+// minutes per IP and is shared with sign-in, session refresh and credential
+// operations, which a balance poller would otherwise exhaust for the customer.
+func ReadOnlyQueryRateLimit() func(c *gin.Context) {
+	if common.ReadOnlyQueryRateLimitEnable {
+		return rateLimitFactory(common.ReadOnlyQueryRateLimitNum, common.ReadOnlyQueryRateLimitDuration, "RQ")
+	}
+	return defNext
+}
+
 func UserCriticalRateLimit(scope string) func(c *gin.Context) {
 	if !common.CriticalRateLimitEnable {
 		return defNext

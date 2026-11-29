@@ -232,6 +232,12 @@ var (
 	CriticalRateLimitNum            = 20
 	CriticalRateLimitDuration int64 = 20 * 60
 
+	// 只读查询类接口（按 Key 查额度、查该 Key 的用量日志）由客户端定时轮询，
+	// 因此单独给一个宽松的桶，不跟登录、会话刷新、改密这类敏感操作抢额度。
+	ReadOnlyQueryRateLimitEnable         = true
+	ReadOnlyQueryRateLimitNum            = 600
+	ReadOnlyQueryRateLimitDuration int64 = 180
+
 	UploadRateLimitNum            = 10
 	UploadRateLimitDuration int64 = 60
 

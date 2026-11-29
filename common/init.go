@@ -138,6 +138,10 @@ func InitEnv() {
 	CriticalRateLimitNum = GetEnvOrDefault("CRITICAL_RATE_LIMIT", 20)
 	CriticalRateLimitDuration = int64(GetEnvOrDefault("CRITICAL_RATE_LIMIT_DURATION", 20*60))
 
+	ReadOnlyQueryRateLimitEnable = GetEnvOrDefaultBool("READONLY_QUERY_RATE_LIMIT_ENABLE", true)
+	ReadOnlyQueryRateLimitNum = GetEnvOrDefault("READONLY_QUERY_RATE_LIMIT", 600)
+	ReadOnlyQueryRateLimitDuration = int64(GetEnvOrDefault("READONLY_QUERY_RATE_LIMIT_DURATION", 180))
+
 	SearchRateLimitEnable = GetEnvOrDefaultBool("SEARCH_RATE_LIMIT_ENABLE", true)
 	SearchRateLimitNum = GetEnvOrDefault("SEARCH_RATE_LIMIT", 10)
 	SearchRateLimitDuration = int64(GetEnvOrDefault("SEARCH_RATE_LIMIT_DURATION", 60))
