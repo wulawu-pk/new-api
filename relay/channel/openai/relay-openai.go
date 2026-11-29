@@ -25,7 +25,11 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 		return nil
 	}
 
+	chat := isCompatibleChat(info)
 	if !forceFormat && !thinkToContent {
+		if chat {
+			data = string(cleanChatBody(c, cleanChatChoices(c, common.StringToByteSlice(data))))
+		}
 		return helper.StringData(c, data)
 	}
 
@@ -35,7 +39,7 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	}
 
 	if !thinkToContent {
-		return helper.ObjectData(c, lastStreamResponse)
+		return writeChatStreamObject(c, info, &lastStreamResponse, data)
 	}
 
 	hasThinkingContent := false
@@ -63,12 +67,12 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 			}
 			info.ThinkingContentInfo.IsFirstThinkingContent = false
 			info.ThinkingContentInfo.HasSentThinkingContent = true
-			return helper.ObjectData(c, response)
+			return writeChatStreamObject(c, info, response, data)
 		}
 	}
 
 	if lastStreamResponse.Choices == nil || len(lastStreamResponse.Choices) == 0 {
-		return helper.ObjectData(c, lastStreamResponse)
+		return writeChatStreamObject(c, info, &lastStreamResponse, data)
 	}
 
 	// Process each choice
@@ -83,7 +87,7 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 				response.Choices[j].Delta.Reasoning = nil
 			}
 			info.ThinkingContentInfo.SendLastThinkingContent = true
-			helper.ObjectData(c, response)
+			writeChatStreamObject(c, info, response, data)
 		}
 
 		// Convert reasoning content to regular content if any
@@ -98,7 +102,7 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 		}
 	}
 
-	return helper.ObjectData(c, lastStreamResponse)
+	return writeChatStreamObject(c, info, &lastStreamResponse, data)
 }
 
 func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -326,6 +330,11 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:
+		// Audit from the upstream choices before forceFormat marshals the DTO.
+		if isCompatibleChat(info) {
+			responseBody = cleanChatChoices(c, responseBody)
+		}
+		upstreamBody := responseBody
 		if usageModified {
 			var bodyMap map[string]any
 			err = common.Unmarshal(responseBody, &bodyMap)
@@ -340,8 +349,16 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 			if err != nil {
 				return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 			}
-		} else {
-			break
+		}
+		if isCompatibleChat(info) {
+			if forceFormat || usageModified {
+				responseBody, err = formattedChatBody(c, responseBody, upstreamBody, usageModified)
+				if err != nil {
+					return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
+				}
+			} else {
+				responseBody = cleanChatBody(c, responseBody)
+			}
 		}
 	case types.RelayFormatClaude:
 		convertResult, err := service.ConvertResponse(c, info, types.RelayFormatClaude, &simpleResponse)

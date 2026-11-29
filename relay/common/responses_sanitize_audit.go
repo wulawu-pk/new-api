@@ -80,22 +80,36 @@ func (a *ResponsesSanitizeAudit) Map() map[string]any {
 var auditInitMu sync.Mutex
 
 func GetResponsesSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
+	return getSanitizeAudit(c, constant.ContextKeyResponsesSanitizeAudit)
+}
+
+func GetChatSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
+	return getSanitizeAudit(c, constant.ContextKeyChatSanitizeAudit)
+}
+
+func getSanitizeAudit(c *gin.Context, key constant.ContextKey) *ResponsesSanitizeAudit {
 	if c == nil {
 		return nil
 	}
 	auditInitMu.Lock()
 	defer auditInitMu.Unlock()
-	if a := PeekResponsesSanitizeAudit(c); a != nil {
+	if a := peekSanitizeAudit(c, key); a != nil {
 		return a
 	}
 	a := NewResponsesSanitizeAudit()
-	appcommon.SetContextKey(c, constant.ContextKeyResponsesSanitizeAudit, a)
+	appcommon.SetContextKey(c, key, a)
 	return a
 }
 func PeekResponsesSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
+	return peekSanitizeAudit(c, constant.ContextKeyResponsesSanitizeAudit)
+}
+func PeekChatSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
+	return peekSanitizeAudit(c, constant.ContextKeyChatSanitizeAudit)
+}
+func peekSanitizeAudit(c *gin.Context, key constant.ContextKey) *ResponsesSanitizeAudit {
 	if c == nil {
 		return nil
 	}
-	a, _ := appcommon.GetContextKeyType[*ResponsesSanitizeAudit](c, constant.ContextKeyResponsesSanitizeAudit)
+	a, _ := appcommon.GetContextKeyType[*ResponsesSanitizeAudit](c, key)
 	return a
 }

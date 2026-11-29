@@ -157,6 +157,9 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	appendParamOverrideInfo(relayInfo, other)
 	appendStreamStatus(relayInfo, other)
 	appendResponsesSanitizeAudit(ctx, other)
+	if fields := relaycommon.PeekChatSanitizeAudit(ctx).Map(); fields != nil {
+		other.SetAdmin("chat_sanitize", fields)
+	}
 	return other
 }
 

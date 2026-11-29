@@ -7,6 +7,24 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestCompatibleChatUsage(t *testing.T) {
+	const counts = `"prompt_tokens":209,"completion_tokens":397,"total_tokens":606,"prompt_tokens_details":{"cached_tokens":192}`
+	const private = `,"input_tokens":209,"output_tokens":397,"input_tokens_details":null,"claude_cache_creation_5_m_tokens":0,"claude_cache_creation_1_h_tokens":0`
+	// Recorded DeepSeek response from pydantic/pydantic-ai, tests/models/cassettes/test_deepseek/test_deepseek_max_tokens_limits_output.yaml.
+	const deepSeek = `"prompt_tokens":15,"completion_tokens":8,"total_tokens":23,"prompt_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":15`
+	for _, tc := range []struct{ in, want string }{
+		{`  { "usage" : {` + counts + private + `} } `, `  { "usage" : {` + counts + `} } `},
+		{`{"usage":{` + deepSeek + `,"cost":2}}`, `{"usage":{` + deepSeek + `}}`},
+		{`{"usage":{"total_tokens":9007199254740993,"prompt_tokens_details":{"audio_tokens":1e2,"x":0}}}`, `{"usage":{"total_tokens":9007199254740993,"prompt_tokens_details":{"audio_tokens":1e2}}}`},
+		{`{"usage":null,"us\u0061ge":{"private":3}}`, `{"usage":null,"us\u0061ge":{}}`},
+	} {
+		require.Equal(t, tc.want, string(SanitizeCompatibleChatUsage([]byte(tc.in), nil)))
+	}
+	for _, baseline := range []string{"", `{"usage":`, `{"id":1}`, ` { "usage" : null } `, `{"usage":[1]}`, ` { "usage" : { "prompt_tokens": 0, "total_tokens": 1e2 } } `} {
+		require.Equal(t, baseline, string(SanitizeCompatibleChatUsage([]byte(baseline), func(key string) { t.Fatalf("unexpected drop: %s", key) })))
+	}
+}
+
 func TestWireUsageSchema(t *testing.T) {
 	for _, tc := range []struct {
 		name, raw, want string

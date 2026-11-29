@@ -200,10 +200,10 @@ func (o *LogOther) JSONString() string {
 	return o.jsonString()
 }
 
-// CloneWithoutAdminKey returns a view with one admin-only key removed. Routine
+// CloneWithoutAdminKey returns a view with the listed admin-only keys removed. Routine
 // backend log lines use it so privileged audit names stay in the stored record
 // only. The original is unchanged.
-func (o *LogOther) CloneWithoutAdminKey(key string) *LogOther {
+func (o *LogOther) CloneWithoutAdminKey(keys ...string) *LogOther {
 	if o == nil {
 		return nil
 	}
@@ -211,7 +211,7 @@ func (o *LogOther) CloneWithoutAdminKey(key string) *LogOther {
 	if o.adminInfo != nil {
 		clone.adminInfo = make(map[string]any, len(o.adminInfo))
 		for name, value := range o.adminInfo {
-			if name != key {
+			if !slices.Contains(keys, name) {
 				clone.adminInfo[name] = value
 			}
 		}
