@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -19,6 +20,89 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+func compatibleChatContext() (*httptest.ResponseRecorder, *gin.Context, *relaycommon.RelayInfo) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI, RelayMode: relayconstant.RelayModeChatCompletions,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeOpenAI}, ShouldIncludeUsage: true}
+	return w, c, info
+}
+
+func TestCompatibleChatHandlerUsage(t *testing.T) {
+	const fields = `"completion_tokens":397,"total_tokens":606,"prompt_tokens_details":{"cached_tokens":192},"prompt_cache_hit_tokens":192,"prompt_cache_miss_tokens":17,"completion_tokens_details":{"accepted_prediction_tokens":0},"claude_cache_creation_5_m_tokens":11,"claude_cache_creation_1_h_tokens":22,"input_tokens":209,"output_tokens":397,"custom_private":7`
+	for _, tc := range []struct {
+		name             string
+		prompt           string
+		force, estimated bool
+	}{
+		{"raw", "209", false, false}, {"forced", "209", true, false}, {"estimated", "0", false, true}, {"forced estimated", "0", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, c, info := compatibleChatContext()
+			info.ChannelSetting.ForceFormat = tc.force
+			info.SetEstimatePromptTokens(209)
+			body := `{"id":"chat","usage":{"prompt_tokens":` + tc.prompt + `,` + fields + `}}`
+			billing, apiErr := OpenaiHandler(c, info, &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))})
+			require.Nil(t, apiErr)
+			require.Equal(t, 209, billing.PromptTokens)
+			require.Equal(t, 397, billing.CompletionTokens)
+			if !tc.estimated {
+				require.Equal(t, 192, billing.PromptCacheHitTokens)
+				require.Equal(t, 11, billing.ClaudeCacheCreation5mTokens)
+				require.Equal(t, 22, billing.ClaudeCacheCreation1hTokens)
+			}
+			require.JSONEq(t, `{"prompt_tokens":209,"completion_tokens":397,"total_tokens":606,"prompt_tokens_details":{"cached_tokens":192},"prompt_cache_hit_tokens":192,"prompt_cache_miss_tokens":17,"completion_tokens_details":{"accepted_prediction_tokens":0}}`, gjson.Get(w.Body.String(), "usage").Raw)
+			other := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+			require.Contains(t, gjson.Get(other.JSONString(), "admin_info.chat_sanitize.dropped_fields").Raw, `"custom_private"`)
+			require.NotContains(t, other.CloneWithoutAdminKey("responses_sanitize", "chat_sanitize").JSONString(), "custom_private")
+			require.NotContains(t, w.Body.String(), "chat_sanitize")
+			headers, err := common.Marshal(w.Header())
+			require.NoError(t, err)
+			require.NotContains(t, string(headers), "chat_sanitize")
+			require.NotContains(t, string(headers), "custom_private")
+		})
+	}
+}
+
+func TestCompatibleChatStreamUsage(t *testing.T) {
+	const plain = ` { "choices": [] } `
+	const chunk = `{"choices":[],"usage":{"prompt_tokens":209,"prompt_cache_hit_tokens":192,"prompt_cache_miss_tokens":17,"internal_field":42}}`
+	for _, tc := range []struct {
+		name         string
+		force, think bool
+	}{{"raw", false, false}, {"forced", true, false}, {"thinking", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, c, info := compatibleChatContext()
+			require.NoError(t, sendStreamData(c, info, plain, false, false))
+			require.Equal(t, "data: "+plain+"\n\n", w.Body.String())
+			for range 2 {
+				require.NoError(t, sendStreamData(c, info, chunk, tc.force, tc.think))
+			}
+			HandleFinalResponse(c, info, "", "id", 1, "model", "", &dto.Usage{CompletionTokens: 397, ClaudeCacheCreation1hTokens: 22}, false)
+			frames := strings.Split(w.Body.String(), "\n\n")
+			require.Len(t, frames, 6)
+			for _, frame := range frames[1:4] {
+				payload, ok := strings.CutPrefix(frame, "data: ")
+				require.True(t, ok)
+				require.True(t, gjson.Valid(payload))
+			}
+			for _, frame := range frames[1:3] {
+				require.JSONEq(t, `{"prompt_tokens":209,"prompt_cache_hit_tokens":192,"prompt_cache_miss_tokens":17}`, gjson.Get(strings.TrimPrefix(frame, "data: "), "usage").Raw)
+			}
+			require.Equal(t, "397", gjson.Get(strings.TrimPrefix(frames[3], "data: "), "usage.completion_tokens").Raw)
+			require.NotContains(t, w.Body.String(), "claude_cache_creation")
+			require.NotContains(t, w.Body.String(), "input_tokens")
+			require.NotContains(t, w.Body.String(), "internal_field")
+			require.NotContains(t, w.Body.String(), "chat_sanitize")
+			require.Equal(t, "data: [DONE]", frames[4])
+			require.Empty(t, frames[5])
+			log := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1).JSONString()
+			require.Equal(t, 1, strings.Count(gjson.Get(log, "admin_info.chat_sanitize.dropped_fields").Raw, `"internal_field"`))
+		})
+	}
+}
 
 // upstreamAttributionUsage is a real upstream usage object (11-28): OpenAI's
 // public token counts plus attribution, where the relay upstream names its own

@@ -2,6 +2,7 @@ package helper
 
 import (
 	"bytes"
+	"maps"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -20,6 +21,45 @@ var chatUsage = usageSchema{
 	"prompt_tokens": nil, "completion_tokens": nil, "total_tokens": nil,
 	"prompt_tokens_details":     {"cached_tokens": nil, "text_tokens": nil, "audio_tokens": nil, "image_tokens": nil, "cache_write_tokens": nil, "cache_creation_input_tokens": nil, "cached_creation_tokens": nil, "cache_write_tokens_details": writeDurations, "cached_tokens_details": {"text_tokens": nil, "audio_tokens": nil, "image_tokens": nil}},
 	"completion_tokens_details": {"text_tokens": nil, "audio_tokens": nil, "image_tokens": nil, "reasoning_tokens": nil, "accepted_prediction_tokens": nil, "rejected_prediction_tokens": nil},
+}
+
+var compatibleChatUsage = func() usageSchema {
+	schema := maps.Clone(chatUsage)
+	schema["prompt_cache_hit_tokens"] = nil
+	schema["prompt_cache_miss_tokens"] = nil
+	return schema
+}()
+
+// SanitizeCompatibleChatUsage changes only usage objects that lose fields.
+// Walk every occurrence so duplicate usage keys cannot bypass the allow-list.
+func SanitizeCompatibleChatUsage(payload []byte, drop func(string)) []byte {
+	if !gjson.ValidBytes(payload) {
+		return payload
+	}
+	var out []byte
+	start := 0
+	gjson.ParseBytes(payload).ForEach(func(k, v gjson.Result) bool {
+		if k.String() != "usage" || !v.IsObject() {
+			return true
+		}
+		changed := false
+		clean := rebuildUsage(v, compatibleChatUsage, func(name string) {
+			changed = true
+			if drop != nil {
+				drop(name)
+			}
+		})
+		if changed {
+			out = append(out, payload[start:v.Index]...)
+			out = append(out, clean...)
+			start = v.Index + len(v.Raw)
+		}
+		return true
+	})
+	if out == nil {
+		return payload
+	}
+	return append(out, payload[start:]...)
 }
 
 func rebuildUsage(obj gjson.Result, schema usageSchema, drop func(string)) []byte {
