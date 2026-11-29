@@ -42,6 +42,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import type { ApiKey } from '@/features/keys/types'
 
 import { useUserGroups } from '../../hooks/use-user-groups'
@@ -66,6 +67,7 @@ const DEFAULTS: CreateKeyValues = {
   group: '',
   limit: '',
   expiry: 'never',
+  balanceQuery: true,
 }
 
 export function CreateKeyDialog(props: CreateKeyDialogProps) {
@@ -243,6 +245,34 @@ export function CreateKeyDialog(props: CreateKeyDialogProps) {
               )}
             />
           </div>
+          <FormField
+            control={form.control}
+            name='balanceQuery'
+            render={({ field }) => (
+              <FormItem className='border-t-line flex items-start justify-between gap-4 rounded-md border px-3 py-2.5'>
+                <div className='flex flex-col gap-1'>
+                  <FormLabel className='text-t-fg2 text-[13px] font-normal'>
+                    {t('Allow querying user quota')}
+                  </FormLabel>
+                  <FormDescription className='text-t-dim text-[12.5px]'>
+                    {t(
+                      "When enabled, this API key can be used to check your account's remaining and used quota."
+                    )}
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    size='sm'
+                    aria-label={t('Allow querying user quota')}
+                    checked={field.value}
+                    onCheckedChange={(checked) =>
+                      field.onChange(checked === true)
+                    }
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
         </form>
       </Form>
     </Dialog>

@@ -45,6 +45,8 @@ export function getCreateKeySchema(t: TFunction) {
         t('Enter a positive amount, or leave it empty for no limit')
       ),
     expiry: z.enum(EXPIRY_OPTIONS),
+    /** Let this key read the account balance through the usage API. */
+    balanceQuery: z.boolean(),
   })
 }
 
@@ -67,7 +69,7 @@ export function buildCreateKeyPayload(
     // New keys may read the account balance through the read-only usage API;
     // the old console's form defaulted this on and the backend does too (a
     // request that omits the field stores true).
-    allow_user_quota_query: true,
+    allow_user_quota_query: values.balanceQuery,
     group: values.group,
     auto_groups: [],
     cross_group_retry: false,
@@ -99,6 +101,7 @@ export function editKeyValues(key: ApiKey): CreateKeyValues {
     group: key.group || '',
     limit,
     expiry: key.expired_time === -1 ? 'never' : 'keep',
+    balanceQuery: Boolean(key.allow_user_quota_query),
   }
 }
 
@@ -112,6 +115,8 @@ export type KeyPatch = {
   /** Quota the dialog was opened with; required with a quota change. */
   expected_remain_quota?: number
   expected_unlimited_quota?: boolean
+  /** Whether this key may read the account balance. */
+  allow_user_quota_query?: boolean
 }
 
 /**
@@ -129,6 +134,10 @@ export function buildKeyPatch(
   const name = values.name.trim()
   if (name !== key.name) patch.name = name
   if (values.group !== (key.group || '')) patch.group = values.group
+
+  if (values.balanceQuery !== Boolean(key.allow_user_quota_query)) {
+    patch.allow_user_quota_query = values.balanceQuery
+  }
 
   const expiredTime = expiredTimeFor(
     values.expiry,

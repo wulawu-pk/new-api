@@ -116,6 +116,25 @@ describe('console keys page: edit', () => {
     )
   })
 
+  it('turns the balance query switch off for this key', async () => {
+    vi.mocked(keysApi.getApiKeys).mockResolvedValue(
+      listResponse([KEY]) as never
+    )
+    const { user, dialog } = await openEdit()
+    const toggle = within(dialog).getByRole('switch', {
+      name: 'Allow querying user quota',
+    })
+    expect(toggle).toBeChecked()
+    await user.click(toggle)
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(keysApi.patchApiKey).toHaveBeenCalledWith(7, {
+        allow_user_quota_query: false,
+      })
+    )
+  })
+
   it('closes without a request when nothing changed', async () => {
     vi.mocked(keysApi.getApiKeys).mockResolvedValue(
       listResponse([KEY]) as never
@@ -259,5 +278,16 @@ describe('key patch', () => {
       expected_remain_quota: 0,
       expected_unlimited_quota: true,
     })
+  })
+
+  it('sends the balance query switch only when it changed', () => {
+    const off = { ...KEY, allow_user_quota_query: false }
+    expect(editKeyValues(off).balanceQuery).toBe(false)
+    expect(
+      buildKeyPatch(KEY, { ...editKeyValues(KEY), balanceQuery: false })
+    ).toEqual({ allow_user_quota_query: false })
+    expect(
+      buildKeyPatch(off, { ...editKeyValues(off), balanceQuery: true })
+    ).toEqual({ allow_user_quota_query: true })
   })
 })

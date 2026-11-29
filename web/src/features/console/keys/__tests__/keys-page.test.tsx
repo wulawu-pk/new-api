@@ -225,6 +225,7 @@ describe('create-key payload', () => {
         group: 'claude-kiro',
         limit: '',
         expiry: 'never',
+        balanceQuery: true,
       })
     ).toMatchObject({
       name: 'cc',
@@ -237,19 +238,38 @@ describe('create-key payload', () => {
     })
   })
 
-  it('lets a new key query the account balance, as the old console did', () => {
-    const payload = buildCreateKeyPayload({
+  it('lets a new key query the account balance by default', async () => {
+    vi.mocked(keysApi.getApiKeys).mockResolvedValue(listResponse([]) as never)
+    renderConsole(<ConsoleKeys openCreate />)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Create Key' })
+    expect(
+      within(dialog).getByRole('switch', { name: 'Allow querying user quota' })
+    ).toBeChecked()
+
+    const values = {
       name: 'k',
       group: 'gpt-pro',
       limit: '',
-      expiry: 'never',
-    })
-    expect(payload.allow_user_quota_query).toBe(true)
+      expiry: 'never' as const,
+      balanceQuery: true,
+    }
+    expect(buildCreateKeyPayload(values).allow_user_quota_query).toBe(true)
+    expect(
+      buildCreateKeyPayload({ ...values, balanceQuery: false })
+        .allow_user_quota_query
+    ).toBe(false)
   })
 
   it('converts a dollar limit and a 30-day expiry', () => {
     const payload = buildCreateKeyPayload(
-      { name: 'x', group: 'gpt-pro', limit: '5', expiry: '30' },
+      {
+        name: 'x',
+        group: 'gpt-pro',
+        limit: '5',
+        expiry: '30',
+        balanceQuery: true,
+      },
       1000
     )
     expect(payload.unlimited_quota).toBe(false)

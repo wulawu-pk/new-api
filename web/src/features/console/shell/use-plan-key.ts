@@ -54,6 +54,7 @@ export function usePlanKey(): void {
       group: plan.group,
       limit: '',
       expiry: 'never',
+      balanceQuery: true,
     })
     void ensureGroupKey(payload, t('Failed to create key'))
       .then((result) => {

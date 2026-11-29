@@ -74,6 +74,7 @@ const PAYLOAD = buildCreateKeyPayload({
   group: 'claude-kiro',
   limit: '',
   expiry: 'never',
+  balanceQuery: true,
 })
 
 afterEach(() => vi.clearAllMocks())
