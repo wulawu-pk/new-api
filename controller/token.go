@@ -741,6 +741,7 @@ type tokenPatchRequest struct {
 	ExpiredTime            *int64  `json:"expired_time"`
 	RemainQuota            *int    `json:"remain_quota"`
 	UnlimitedQuota         *bool   `json:"unlimited_quota"`
+	AllowUserQuotaQuery    *bool   `json:"allow_user_quota_query"`
 	ExpectedRemainQuota    *int    `json:"expected_remain_quota"`
 	ExpectedUnlimitedQuota *bool   `json:"expected_unlimited_quota"`
 }
@@ -812,6 +813,9 @@ func PatchToken(c *gin.Context) {
 	if request.ExpiredTime != nil {
 		token.ExpiredTime = *request.ExpiredTime
 	}
+	if request.AllowUserQuotaQuery != nil {
+		token.AllowUserQuotaQuery = *request.AllowUserQuotaQuery
+	}
 
 	now := common.GetTimestamp()
 	switch token.Status {
@@ -839,6 +843,7 @@ func PatchToken(c *gin.Context) {
 		{"group", previous.Group != token.Group, token.Group},
 		{"cross_group_retry", previous.CrossGroupRetry != token.CrossGroupRetry, token.CrossGroupRetry},
 		{"auto_groups", previous.AutoGroups != token.AutoGroups, token.AutoGroups},
+		{"allow_user_quota_query", previous.AllowUserQuotaQuery != token.AllowUserQuotaQuery, token.AllowUserQuotaQuery},
 		{"status", previous.Status != token.Status, token.Status},
 	} {
 		if field.changed {

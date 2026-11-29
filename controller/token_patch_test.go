@@ -88,6 +88,28 @@ func TestPatchTokenRenameKeepsQuotaAndLimits(t *testing.T) {
 	assert.False(t, strings.Contains(raw, stored.Key))
 }
 
+func TestPatchTokenSetsTheBalanceQuerySwitch(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	token := seedToken(t, db, 1, "balance", "patchbalance123456")
+	require.NoError(t, db.Model(token).Update("allow_user_quota_query", true).Error)
+
+	// Only the switch, so the console's edit dialog can turn it off and on.
+	response, _, _ := patchTokenForTest(t, token.Id, 1, map[string]any{"allow_user_quota_query": false})
+	require.True(t, response.Success, response.Message)
+	assert.False(t, reloadToken(t, token.Id).AllowUserQuotaQuery)
+
+	response, _, _ = patchTokenForTest(t, token.Id, 1, map[string]any{"allow_user_quota_query": true})
+	require.True(t, response.Success, response.Message)
+	assert.True(t, reloadToken(t, token.Id).AllowUserQuotaQuery)
+
+	// A rename must not reset it.
+	response, _, _ = patchTokenForTest(t, token.Id, 1, map[string]any{"name": "renamed"})
+	require.True(t, response.Success, response.Message)
+	stored := reloadToken(t, token.Id)
+	assert.Equal(t, "renamed", stored.Name)
+	assert.True(t, stored.AllowUserQuotaQuery)
+}
+
 func TestPatchTokenQuotaConflictWritesNothing(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	db := setupTokenControllerTestDB(t)
