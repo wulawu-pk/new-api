@@ -62,6 +62,7 @@ const (
 	MsgRelayUpstreamInvalidRequest       = "relay.upstream_invalid_request"
 	MsgRelayCountTokensUnavailable       = "relay.count_tokens_unavailable"
 	MsgRelayClaudeFormatUnsupported      = "relay.claude_format_unsupported"
+	MsgRelayUnreadableResponse           = "relay.unreadable_response"
 
 	// peroai: public reasons of failed video / image tasks
 	MsgTaskFailContentPolicy = "task.fail.content_policy"

@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -557,6 +558,7 @@ func TestClaudeResponseDropsBetaTopLevelInputTransformations(t *testing.T) {
 }
 
 func TestClaudeHandlerRejectsUnclassifiedErrorEnvelope(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	gin.SetMode(gin.TestMode)
 	for _, raw := range []string{`{"type":"error","error":{}}`, `{"type":"error","error":{"message":"private"},"provider_usage":{"credits":1}}`, `{"type":"error","provider_usage":{"credits":1}}`} {
 		w := httptest.NewRecorder()

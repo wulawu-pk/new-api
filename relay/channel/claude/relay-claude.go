@@ -2,6 +2,7 @@ package claude
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -447,7 +449,11 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
 			return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
 		}
-		return types.NewErrorWithStatusCode(fmt.Errorf("upstream returned an unclassified Claude error"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		// The body is an error envelope we cannot classify. The raw shape stays in
+		// the server log; the customer gets neutral text, because the message a
+		// gateway builds here must not describe its upstream.
+		common.SysLog(common.LogText("unclassified claude error envelope: %s", string(data)))
+		return types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgRelayUnreadableResponse)), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
 	info.ObserveResponseModel(claudeResponse.Model)
 	maybeMarkClaudeRefusal(c, info, claudeResponse.StopReason)
