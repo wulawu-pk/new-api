@@ -200,7 +200,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		// Rebuild the frame on the public Anthropic schema. provider_usage was
 		// captured above for billing; it and any other upstream-private member
 		// must not reach the client.
-		projectedFrame, keepFrame := ProjectClaudeStreamFrame([]byte(data), relaycommon.GetClaudeSanitizeAudit(c), claudeStreamPlanFor(info))
+		projectedFrame, keepFrame := ProjectClaudeStreamFrame([]byte(data), claudeProjectOptionsFor(c), relaycommon.GetClaudeSanitizeAudit(c), claudeStreamPlanFor(info))
 		if !keepFrame {
 			return nil
 		}
@@ -439,6 +439,16 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	return claudeInfo.Usage, nil
 }
 
+// claudeProjectOptionsFor reads the beta facts off the client's own request. The
+// relay forwards anthropic-beta upstream unchanged, so the request still holds
+// exactly what the client asked for.
+func claudeProjectOptionsFor(c *gin.Context) ClaudeProjectOptions {
+	if c == nil || c.Request == nil {
+		return ClaudeProjectOptions{}
+	}
+	return ClaudeProjectOptionsFromBetas(c.Request.Header.Values("anthropic-beta"))
+}
+
 func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, httpResp *http.Response, data []byte) *types.NewAPIError {
 	var claudeResponse dto.ClaudeResponse
 	err := common.Unmarshal(data, &claudeResponse)
@@ -506,7 +516,7 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		// provider_usage was captured above for billing. It, and every other
 		// member that is not in the public Anthropic schema, must not reach the
 		// client.
-		responseData = ProjectClaudeMessage(data, relaycommon.GetClaudeSanitizeAudit(c))
+		responseData = ProjectClaudeMessageFor(data, claudeProjectOptionsFor(c), relaycommon.GetClaudeSanitizeAudit(c))
 	case types.RelayFormatGemini:
 		{
 			convertResult, convertErr := service.ConvertResponse(c, info, types.RelayFormatGemini, &claudeResponse)

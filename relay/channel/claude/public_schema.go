@@ -49,6 +49,34 @@ var claudePublicMessageFields = []string{
 
 var claudePublicContainerFields = []string{"id", "expires_at", "skills"}
 
+// claudeThinkingBindingBeta is the beta the reference ties input_transformations
+// to: a client asks for the thinking-binding controls and expects to be told
+// which blocks were dropped or kept for it. A client that did not ask for the
+// beta gets a stable-shaped message, so the member stays out of its copy.
+const claudeThinkingBindingBeta = "thinking-binding-controls-2026-08-01"
+
+var claudePublicInputTransformationFields = []string{"path", "reason", "type"}
+
+// ClaudeProjectOptions carries the request-level facts that decide whether a
+// beta-only response member may travel back to this particular client.
+type ClaudeProjectOptions struct {
+	// ThinkingBinding is set when the client sent the thinking-binding beta.
+	ThinkingBinding bool
+}
+
+// ClaudeProjectOptionsFromBetas reads the client's anthropic-beta header values,
+// which may arrive as several header lines or one comma-separated line.
+func ClaudeProjectOptionsFromBetas(betas []string) ClaudeProjectOptions {
+	for _, line := range betas {
+		for _, beta := range strings.Split(line, ",") {
+			if strings.TrimSpace(beta) == claudeThinkingBindingBeta {
+				return ClaudeProjectOptions{ThinkingBinding: true}
+			}
+		}
+	}
+	return ClaudeProjectOptions{}
+}
+
 var claudePublicContainerSkillFields = []string{"type", "skill_id", "version"}
 
 var claudePublicStopDetailsFields = []string{"type", "category", "explanation"}
@@ -391,7 +419,7 @@ func projectClaudeContent(content gjson.Result, audit *relaycommon.ResponsesSani
 	return out
 }
 
-func projectClaudeMessageObject(raw []byte, audit *relaycommon.ResponsesSanitizeAudit) []byte {
+func projectClaudeMessageObject(raw []byte, opts ClaudeProjectOptions, audit *relaycommon.ResponsesSanitizeAudit) []byte {
 	out := []byte("{}")
 	msg := gjson.ParseBytes(raw)
 	if !msg.IsObject() {
@@ -399,7 +427,7 @@ func projectClaudeMessageObject(raw []byte, audit *relaycommon.ResponsesSanitize
 	}
 	msg.ForEach(func(k, v gjson.Result) bool {
 		key := k.String()
-		if !slices.Contains(claudePublicMessageFields, key) {
+		if !slices.Contains(claudePublicMessageFields, key) && key != "input_transformations" {
 			if audit != nil {
 				audit.AddDroppedField(key)
 			}
@@ -407,6 +435,26 @@ func projectClaudeMessageObject(raw []byte, audit *relaycommon.ResponsesSanitize
 		}
 		var projected []byte
 		switch key {
+		case "input_transformations":
+			if !opts.ThinkingBinding {
+				if audit != nil {
+					audit.AddDroppedField(key)
+				}
+				return true
+			}
+			wrapped := projectClaudeTypedChild([]byte(`{"input_transformations":`+v.Raw+`}`), "input_transformations",
+				"input_transformations", map[string][]string{
+					"thinking_dropped":          claudePublicInputTransformationFields,
+					"thinking_mismatch_allowed": claudePublicInputTransformationFields,
+				}, true, audit)
+			kept := gjson.GetBytes(wrapped, "input_transformations")
+			if !kept.Exists() {
+				if audit != nil {
+					audit.AddDroppedField(key)
+				}
+				return true
+			}
+			projected = []byte(kept.Raw)
 		case "content":
 			projected = projectClaudeContent(v, audit)
 		case "usage":
@@ -436,6 +484,12 @@ func isClaudeErrorPayload(payload []byte) bool {
 // ProjectClaudeMessage projects both successful messages and error envelopes.
 // Transport handlers neutralize errors before this customer-byte boundary.
 func ProjectClaudeMessage(payload []byte, audit *relaycommon.ResponsesSanitizeAudit) []byte {
+	return ProjectClaudeMessageFor(payload, ClaudeProjectOptions{}, audit)
+}
+
+// ProjectClaudeMessageFor is ProjectClaudeMessage with the request-level beta
+// facts that decide which beta-only members this client may see.
+func ProjectClaudeMessageFor(payload []byte, opts ClaudeProjectOptions, audit *relaycommon.ResponsesSanitizeAudit) []byte {
 	if len(payload) == 0 || !gjson.ValidBytes(payload) {
 		return payload
 	}
@@ -447,14 +501,14 @@ func ProjectClaudeMessage(payload []byte, audit *relaycommon.ResponsesSanitizeAu
 		out := pickClaudeFields(payload, []string{"type", "error"}, "", audit)
 		return projectClaudeChild(out, "error", "error", []string{"type", "message"}, false, audit)
 	}
-	return projectClaudeMessageObject(payload, audit)
+	return projectClaudeMessageObject(payload, opts, audit)
 }
 
 // ProjectClaudeStreamFrame rewrites one SSE frame onto the public schema. The
 // second return value is false when the frame carries nothing a client can use
 // (an unknown event, or the remainder of a block that was dropped), in which
 // case the caller must not forward it. plan may be nil for a one-off frame.
-func ProjectClaudeStreamFrame(payload []byte, audit *relaycommon.ResponsesSanitizeAudit, plan *ClaudeStreamPlan) ([]byte, bool) {
+func ProjectClaudeStreamFrame(payload []byte, opts ClaudeProjectOptions, audit *relaycommon.ResponsesSanitizeAudit, plan *ClaudeStreamPlan) ([]byte, bool) {
 	if len(payload) == 0 || !gjson.ValidBytes(payload) {
 		return payload, true
 	}
@@ -486,7 +540,7 @@ func ProjectClaudeStreamFrame(payload []byte, audit *relaycommon.ResponsesSaniti
 			*plan = ClaudeStreamPlan{}
 		}
 		if msg := event.Get("message"); msg.IsObject() {
-			projected := projectClaudeMessageObject([]byte(msg.Raw), audit)
+			projected := projectClaudeMessageObject([]byte(msg.Raw), opts, audit)
 			set("message", projected)
 			if plan != nil {
 				// Initial content is already materialized, not an open streamed block.

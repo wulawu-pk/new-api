@@ -147,7 +147,7 @@ func TestProjectClaudeMessagePassesThroughNonJSON(t *testing.T) {
 
 func projectFrame(t *testing.T, frame string, audit *relaycommon.ResponsesSanitizeAudit, plan *ClaudeStreamPlan) (string, bool) {
 	t.Helper()
-	out, keep := ProjectClaudeStreamFrame([]byte(frame), audit, plan)
+	out, keep := ProjectClaudeStreamFrame([]byte(frame), ClaudeProjectOptions{}, audit, plan)
 	return string(out), keep
 }
 
@@ -425,7 +425,7 @@ func TestProjectClaudeOpaqueResultPayloadBytes(t *testing.T) {
 		assert.Equal(t, gjson.Get(raw, "content.0.text").Raw, gjson.GetBytes(out, "content.0.text").Raw)
 		assert.NotContains(t, string(out), "private_shell")
 		frame := `{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":` + citation + `,"private_shell":1}}`
-		projected, keep := ProjectClaudeStreamFrame([]byte(frame), nil, nil)
+		projected, keep := ProjectClaudeStreamFrame([]byte(frame), ClaudeProjectOptions{}, nil, nil)
 		require.True(t, keep)
 		assert.Equal(t, citation, gjson.GetBytes(projected, "delta.citation").Raw)
 		assert.NotContains(t, string(projected), "private_shell")
@@ -479,7 +479,7 @@ func TestProjectClaudeProtocolShells(t *testing.T) {
 	assert.NotContains(t, string(out), "private_nested")
 	assert.Equal(t, `"\u0041"`, gjson.GetBytes(out, "content.0.citations.0.cited_text").Raw)
 	frame := `{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":` + citation + `}}`
-	projected, keep := ProjectClaudeStreamFrame([]byte(frame), nil, nil)
+	projected, keep := ProjectClaudeStreamFrame([]byte(frame), ClaudeProjectOptions{}, nil, nil)
 	require.True(t, keep)
 	assert.NotContains(t, string(projected), "private_nested")
 	assert.Equal(t, `"\u0041"`, gjson.GetBytes(projected, "delta.citation.cited_text").Raw)
@@ -499,4 +499,41 @@ func TestProjectClaudeMCPTextCitations(t *testing.T) {
 			assert.Equal(t, gjson.Get(raw, "content.0.content").Raw, gjson.GetBytes(out, "content.0.content").Raw)
 		}
 	}
+}
+
+func TestProjectClaudeInputTransformationsFollowTheBeta(t *testing.T) {
+	raw := `{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],` +
+		`"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":1},` +
+		`"input_transformations":[{"path":"/messages/1/content/0","reason":"model_binding_mismatch","type":"thinking_dropped","internal":"x"}],` +
+		`"provider_usage":{"credits":1}}`
+
+	stable := ProjectClaudeMessage([]byte(raw), nil)
+	assert.NotContains(t, string(stable), "input_transformations", "a client that did not ask for the beta gets the stable shape")
+
+	beta := ProjectClaudeMessageFor([]byte(raw), ClaudeProjectOptions{ThinkingBinding: true}, nil)
+	require.Contains(t, string(beta), "input_transformations")
+	assert.Equal(t, "/messages/1/content/0", gjson.GetBytes([]byte(beta), "input_transformations.0.path").String())
+	assert.Equal(t, "thinking_dropped", gjson.GetBytes([]byte(beta), "input_transformations.0.type").String())
+	assert.NotContains(t, string(beta), `"internal":"x"`, "undocumented entry members are dropped")
+	assert.NotContains(t, string(beta), "provider_usage")
+}
+
+func TestClaudeProjectOptionsReadsTheBetaHeader(t *testing.T) {
+	assert.True(t, ClaudeProjectOptionsFromBetas([]string{"thinking-binding-controls-2026-08-01"}).ThinkingBinding)
+	assert.True(t, ClaudeProjectOptionsFromBetas([]string{"other-beta, thinking-binding-controls-2026-08-01 "}).ThinkingBinding)
+	assert.True(t, ClaudeProjectOptionsFromBetas([]string{"a", "thinking-binding-controls-2026-08-01"}).ThinkingBinding)
+	assert.False(t, ClaudeProjectOptionsFromBetas(nil).ThinkingBinding)
+	assert.False(t, ClaudeProjectOptionsFromBetas([]string{"thinking-binding-controls-2026-08-02"}).ThinkingBinding)
+}
+
+func TestProjectClaudeStreamMessageStartCarriesTheBetaMember(t *testing.T) {
+	frame := `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],` +
+		`"usage":{"input_tokens":3,"output_tokens":0},"input_transformations":[{"path":"/p","reason":"r","type":"thinking_dropped"}]}}`
+	out, keep := ProjectClaudeStreamFrame([]byte(frame), ClaudeProjectOptions{ThinkingBinding: true}, nil, nil)
+	require.True(t, keep)
+	assert.Equal(t, "/p", gjson.GetBytes(out, "message.input_transformations.0.path").String())
+
+	stable, keep := ProjectClaudeStreamFrame([]byte(frame), ClaudeProjectOptions{}, nil, nil)
+	require.True(t, keep)
+	assert.NotContains(t, string(stable), "input_transformations")
 }
