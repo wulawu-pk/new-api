@@ -5,10 +5,13 @@ import (
 	"maps"
 	"strings"
 
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
-// A nil child denotes a token count. All other members are detail objects.
+// A nil child denotes a token count, an empty child a nullable string,
+// and a non-empty child a detail object.
 type usageSchema map[string]usageSchema
 
 var writeDurations = usageSchema{"ttl_30m_tokens": nil, "ttl_12h_tokens": nil}
@@ -63,15 +66,22 @@ func SanitizeCompatibleChatUsage(payload []byte, drop func(string)) []byte {
 }
 
 func rebuildUsage(obj gjson.Result, schema usageSchema, drop func(string)) []byte {
+	return rebuildUsageFields(obj, schema, nil, "", drop)
+}
+
+func rebuildUsageFields(obj gjson.Result, schema usageSchema, nullable map[string]bool, prefix string, drop func(string)) []byte {
 	var b bytes.Buffer
 	b.WriteByte('{')
 	seen := make(map[string]bool)
 	obj.ForEach(func(k, v gjson.Result) bool {
 		name := k.String()
 		child, ok := schema[name]
-		if !ok || (child == nil && v.Type != gjson.Number) || (child != nil && !v.IsObject()) {
+		isNull := v.Type == gjson.Null && nullable[name]
+		if !ok || !isNull && ((child == nil && v.Type != gjson.Number) ||
+			(child != nil && len(child) == 0 && v.Type != gjson.String && v.Type != gjson.Null) ||
+			(len(child) > 0 && !v.IsObject())) {
 			if drop != nil {
-				drop(name)
+				drop(prefix + name)
 			}
 			if ok {
 				seen[name] = true
@@ -87,10 +97,14 @@ func rebuildUsage(obj gjson.Result, schema usageSchema, drop func(string)) []byt
 		}
 		b.WriteString(k.Raw)
 		b.WriteByte(':')
-		if child == nil {
+		if len(child) == 0 || isNull {
 			b.WriteString(v.Raw)
 		} else {
-			b.Write(rebuildUsage(v, child, drop))
+			childPrefix := ""
+			if prefix != "" {
+				childPrefix = prefix + name + "."
+			}
+			b.Write(rebuildUsageFields(v, child, nil, childPrefix, drop))
 		}
 		return true
 	})
@@ -117,11 +131,18 @@ func SanitizeChatUsageBytes(payload []byte) []byte {
 	return sanitizeUsageAt(payload, "usage", chatUsage)
 }
 func sanitizeUsageAt(payload []byte, path string, schema usageSchema) []byte {
+	return sanitizeUsageAtAudit(payload, path, schema, nil)
+}
+func sanitizeUsageAtAudit(payload []byte, path string, schema usageSchema, drop func(string)) []byte {
+	return sanitizeUsageAtWith(payload, path, func(obj gjson.Result) []byte { return rebuildUsage(obj, schema, drop) }, drop)
+}
+
+func sanitizeUsageAtWith(payload []byte, path string, rebuild func(gjson.Result) []byte, drop func(string)) []byte {
 	if !gjson.ValidBytes(payload) {
 		return payload
 	}
 	root := gjson.ParseBytes(payload)
-	rewritten, ok := rewriteUsageMember(root, path, schema)
+	rewritten, ok := rewriteUsageMember(root, path, rebuild, drop)
 	if !ok {
 		return payload
 	}
@@ -142,7 +163,7 @@ func sanitizeUsageAt(payload []byte, path string, schema usageSchema) []byte {
 // rebuilt from the allow-list. The first occurrence wins and later duplicates
 // are dropped, so a last-key-wins client cannot read an unsanitized copy. A
 // null member stays null; a member of the wrong type is omitted.
-func rewriteUsageMember(obj gjson.Result, path string, schema usageSchema) ([]byte, bool) {
+func rewriteUsageMember(obj gjson.Result, path string, rebuild func(gjson.Result) []byte, drop func(string)) ([]byte, bool) {
 	if !obj.IsObject() {
 		return nil, false
 	}
@@ -159,6 +180,9 @@ func rewriteUsageMember(obj gjson.Result, path string, schema usageSchema) ([]by
 			return true
 		}
 		if matched {
+			if drop != nil {
+				drop(key)
+			}
 			return true
 		}
 		matched = true
@@ -168,8 +192,11 @@ func rewriteUsageMember(obj gjson.Result, path string, schema usageSchema) ([]by
 			writeUsageMember(&b, &first, k.Raw, "null")
 		case !v.IsObject():
 			// Type errors are omitted rather than forwarded.
+			if drop != nil {
+				drop(key)
+			}
 		case nested:
-			inner, ok := rewriteUsageMember(v, rest, schema)
+			inner, ok := rewriteUsageMember(v, rest, rebuild, drop)
 			if !ok {
 				// Nothing to rewrite under a single parent: keep the payload
 				// byte-for-byte. A duplicate parent still has to be dropped.
@@ -184,7 +211,7 @@ func rewriteUsageMember(obj gjson.Result, path string, schema usageSchema) ([]by
 			}
 			writeUsageMember(&b, &first, k.Raw, string(inner))
 		default:
-			writeUsageMember(&b, &first, k.Raw, string(rebuildUsage(v, schema, nil)))
+			writeUsageMember(&b, &first, k.Raw, string(rebuild(v)))
 		}
 		return true
 	})
@@ -214,4 +241,53 @@ func writeUsageMember(b *bytes.Buffer, first *bool, key, value string) {
 	b.WriteString(key)
 	b.WriteByte(':')
 	b.WriteString(value)
+}
+
+// Claude uses the stable Message.usage schema. An empty (non-nil) child
+// denotes a nullable string; nil denotes a numeric count.
+var claudeUsage = usageSchema{
+	"input_tokens": nil, "output_tokens": nil,
+	"output_tokens_details":       {"thinking_tokens": nil},
+	"cache_creation_input_tokens": nil, "cache_read_input_tokens": nil,
+	"cache_creation":  {"ephemeral_5m_input_tokens": nil, "ephemeral_1h_input_tokens": nil},
+	"server_tool_use": {"web_fetch_requests": nil, "web_search_requests": nil},
+	"inference_geo":   {}, "service_tier": {}, "speed": {},
+}
+var claudeDeltaUsage = usageSchema{
+	"input_tokens": nil, "output_tokens": nil,
+	"output_tokens_details":       {"thinking_tokens": nil},
+	"cache_creation_input_tokens": nil, "cache_read_input_tokens": nil,
+	"server_tool_use": {"web_fetch_requests": nil, "web_search_requests": nil},
+}
+
+// SanitizeClaudeUsageBytes projects only the customer's serialized usage.
+// The original DTO and billing snapshots remain available for settlement.
+func SanitizeClaudeUsageBytes(payload []byte, drop func(string)) []byte {
+	return SanitizeClaudeUsageAt(payload, "usage", false, drop)
+}
+
+// RebuildClaudeUsage uses the stable response schema for both native and
+// converted messages, preserving documented nullable members and raw numbers.
+func RebuildClaudeUsage(obj gjson.Result, delta bool, drop func(string)) []byte {
+	schema := claudeUsage
+	nullable := map[string]bool{"cache_creation": true, "cache_creation_input_tokens": true, "cache_read_input_tokens": true, "output_tokens_details": true, "server_tool_use": true}
+	if delta {
+		schema = claudeDeltaUsage
+		nullable["input_tokens"] = true
+	}
+	return rebuildUsageFields(obj, schema, nullable, "usage.", drop)
+}
+
+func SanitizeClaudeUsageAt(payload []byte, path string, delta bool, drop func(string)) []byte {
+	return sanitizeUsageAtWith(payload, path, func(obj gjson.Result) []byte { return RebuildClaudeUsage(obj, delta, drop) }, drop)
+}
+
+// ClaudeUsageForClient applies the appropriate public usage schema after
+// settlement data has been captured. It never mutates the original DTO.
+func ClaudeUsageForClient(c *gin.Context, payload []byte) []byte {
+	drop := relaycommon.GetClaudeSanitizeAudit(c).AddDroppedField
+	if gjson.GetBytes(payload, "type").String() == "message_start" {
+		return SanitizeClaudeUsageAt(payload, "message.usage", false, drop)
+	}
+	return SanitizeClaudeUsageAt(payload, "usage", gjson.GetBytes(payload, "type").String() == "message_delta", drop)
 }

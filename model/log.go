@@ -352,7 +352,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	// record only; they must not appear in routine backend log lines.
 	logParams := params
 	if logParams.Other != nil {
-		logParams.Other = logParams.Other.CloneWithoutAdminKey("responses_sanitize", "chat_sanitize")
+		logParams.Other = logParams.Other.CloneWithoutAdminKey("responses_sanitize", "chat_sanitize", "claude_sanitize")
 	}
 	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(logParams)))
 	username := c.GetString("username")

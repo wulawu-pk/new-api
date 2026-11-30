@@ -369,7 +369,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
-		responseBody = claudeRespStr
+		responseBody = helper.ClaudeUsageForClient(c, claudeRespStr)
 	case types.RelayFormatGemini:
 		convertResult, err := service.ConvertResponse(c, info, types.RelayFormatGemini, &simpleResponse)
 		if err != nil {

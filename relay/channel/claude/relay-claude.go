@@ -2,6 +2,7 @@ package claude
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -195,9 +197,14 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 			}
 		}
 		countClaudeStreamBillableTools(info, &claudeResponse)
-		if strings.Contains(data, providerUsageKey) {
-			data = string(stripClaudeProviderUsage([]byte(data)))
+		// Rebuild the frame on the public Anthropic schema. provider_usage was
+		// captured above for billing; it and any other upstream-private member
+		// must not reach the client.
+		projectedFrame, keepFrame := ProjectClaudeStreamFrame([]byte(data), claudeProjectOptionsFor(c), relaycommon.GetClaudeSanitizeAudit(c), claudeStreamPlanFor(info))
+		if !keepFrame {
+			return nil
 		}
+		data = string(projectedFrame)
 		helper.ClaudeChunkData(c, claudeResponse, data)
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
 		state, err := claudeToChatStreamState(info)
@@ -432,14 +439,31 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	return claudeInfo.Usage, nil
 }
 
+// claudeProjectOptionsFor reads the beta facts off the client's own request. The
+// relay forwards anthropic-beta upstream unchanged, so the request still holds
+// exactly what the client asked for.
+func claudeProjectOptionsFor(c *gin.Context) ClaudeProjectOptions {
+	if c == nil || c.Request == nil {
+		return ClaudeProjectOptions{}
+	}
+	return ClaudeProjectOptionsFromBetas(c.Request.Header.Values("anthropic-beta"))
+}
+
 func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, httpResp *http.Response, data []byte) *types.NewAPIError {
 	var claudeResponse dto.ClaudeResponse
 	err := common.Unmarshal(data, &claudeResponse)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
-	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
-		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+	if isClaudeErrorPayload(data) {
+		if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
+			return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+		}
+		// The body is an error envelope we cannot classify. The raw shape stays in
+		// the server log; the customer gets neutral text, because the message a
+		// gateway builds here must not describe its upstream.
+		common.SysLog(common.LogText("unclassified claude error envelope: %s", string(data)))
+		return types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgRelayUnreadableResponse)), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
 	info.ObserveResponseModel(claudeResponse.Model)
 	maybeMarkClaudeRefusal(c, info, claudeResponse.StopReason)
@@ -489,9 +513,10 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 		responseData = helper.SanitizeResponsesUsageAt(responseData, "usage")
 	case types.RelayFormatClaude:
-		// provider_usage was captured above for billing; it must not reach
-		// the client.
-		responseData = stripClaudeProviderUsage(data)
+		// provider_usage was captured above for billing. It, and every other
+		// member that is not in the public Anthropic schema, must not reach the
+		// client.
+		responseData = ProjectClaudeMessageFor(data, claudeProjectOptionsFor(c), relaycommon.GetClaudeSanitizeAudit(c))
 	case types.RelayFormatGemini:
 		{
 			convertResult, convertErr := service.ConvertResponse(c, info, types.RelayFormatGemini, &claudeResponse)

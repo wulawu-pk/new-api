@@ -160,6 +160,9 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	if fields := relaycommon.PeekChatSanitizeAudit(ctx).Map(); fields != nil {
 		other.SetAdmin("chat_sanitize", fields)
 	}
+	if fields := relaycommon.PeekClaudeSanitizeAudit(ctx).Map(); fields != nil {
+		other.SetAdmin("claude_sanitize", fields)
+	}
 	return other
 }
 

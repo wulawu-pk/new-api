@@ -78,6 +78,7 @@ const (
 
 	ContextKeyResponsesSanitizeAudit ContextKey = "responses_sanitize_audit"
 	ContextKeyChatSanitizeAudit      ContextKey = "chat_sanitize_audit"
+	ContextKeyClaudeSanitizeAudit    ContextKey = "claude_sanitize_audit"
 
 	// ContextKeyAuditLogged marks that the current request has already recorded
 	// a manage/operation audit log inside the handler. When set, the admin-audit
