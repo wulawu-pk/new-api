@@ -33,6 +33,10 @@ export const GROUP_META: Record<string, GroupMeta> = {
     nameKey: 'GPT ProMax',
     noteKey: 'The fastest GPT group.',
   },
+  'gpt-ultra': {
+    nameKey: 'GPT Ultra',
+    noteKey: 'UltraFast is always on.',
+  },
   'gpt-astra': {
     nameKey: 'Astra Only',
     noteKey: 'Low price; tuned for the Astra models.',
