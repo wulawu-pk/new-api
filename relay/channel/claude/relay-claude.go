@@ -195,9 +195,14 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 			}
 		}
 		countClaudeStreamBillableTools(info, &claudeResponse)
-		if strings.Contains(data, providerUsageKey) {
-			data = string(stripClaudeProviderUsage([]byte(data)))
+		// Rebuild the frame on the public Anthropic schema. provider_usage was
+		// captured above for billing; it and any other upstream-private member
+		// must not reach the client.
+		projectedFrame, keepFrame := ProjectClaudeStreamFrame([]byte(data), relaycommon.GetClaudeSanitizeAudit(c), claudeStreamPlanFor(info))
+		if !keepFrame {
+			return nil
 		}
+		data = string(projectedFrame)
 		helper.ClaudeChunkData(c, claudeResponse, data)
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
 		state, err := claudeToChatStreamState(info)
@@ -489,9 +494,10 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 		responseData = helper.SanitizeResponsesUsageAt(responseData, "usage")
 	case types.RelayFormatClaude:
-		// provider_usage was captured above for billing; it must not reach
-		// the client.
-		responseData = stripClaudeProviderUsage(data)
+		// provider_usage was captured above for billing. It, and every other
+		// member that is not in the public Anthropic schema, must not reach the
+		// client.
+		responseData = ProjectClaudeMessage(data, relaycommon.GetClaudeSanitizeAudit(c))
 	case types.RelayFormatGemini:
 		{
 			convertResult, convertErr := service.ConvertResponse(c, info, types.RelayFormatGemini, &claudeResponse)

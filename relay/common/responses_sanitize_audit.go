@@ -87,6 +87,12 @@ func GetChatSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
 	return getSanitizeAudit(c, constant.ContextKeyChatSanitizeAudit)
 }
 
+// GetClaudeSanitizeAudit returns the accumulator that records the fields and
+// frames dropped from a native Anthropic Messages response.
+func GetClaudeSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
+	return getSanitizeAudit(c, constant.ContextKeyClaudeSanitizeAudit)
+}
+
 func getSanitizeAudit(c *gin.Context, key constant.ContextKey) *ResponsesSanitizeAudit {
 	if c == nil {
 		return nil
@@ -105,6 +111,12 @@ func PeekResponsesSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
 }
 func PeekChatSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
 	return peekSanitizeAudit(c, constant.ContextKeyChatSanitizeAudit)
+}
+
+// PeekClaudeSanitizeAudit reports the native-Messages drops without creating an
+// accumulator, so a clean request leaves no admin_info entry behind.
+func PeekClaudeSanitizeAudit(c *gin.Context) *ResponsesSanitizeAudit {
+	return peekSanitizeAudit(c, constant.ContextKeyClaudeSanitizeAudit)
 }
 func peekSanitizeAudit(c *gin.Context, key constant.ContextKey) *ResponsesSanitizeAudit {
 	if c == nil {
