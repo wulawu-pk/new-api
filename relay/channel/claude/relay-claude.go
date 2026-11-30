@@ -443,8 +443,11 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
-	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
-		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+	if isClaudeErrorPayload(data) {
+		if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
+			return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+		}
+		return types.NewErrorWithStatusCode(fmt.Errorf("upstream returned an unclassified Claude error"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 	}
 	info.ObserveResponseModel(claudeResponse.Model)
 	maybeMarkClaudeRefusal(c, info, claudeResponse.StopReason)

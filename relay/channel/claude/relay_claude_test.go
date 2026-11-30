@@ -529,7 +529,7 @@ func TestOpenAIChatRequestToClaudeMessages_ClaudeOpus48ThinkingUsesAdaptiveHighE
 	require.Nil(t, claudeRequest.TopK)
 }
 
-func TestClaudeResponsePassesInputTransformationsThrough(t *testing.T) {
+func TestClaudeResponseDropsBetaTopLevelInputTransformations(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	info := &relaycommon.RelayInfo{
 		RelayFormat: types.RelayFormatClaude,
@@ -543,7 +543,8 @@ func TestClaudeResponsePassesInputTransformationsThrough(t *testing.T) {
 	body := `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"hi"}],` +
 		`"stop_reason":"end_turn",` + transformations + `,"usage":{"input_tokens":5,"output_tokens":1}}`
 	require.Nil(t, HandleClaudeResponseData(c, info, &ClaudeResponseInfo{Usage: &dto.Usage{}}, nil, []byte(body)))
-	assert.Equal(t, body, w.Body.String())
+	assert.Equal(t, strings.Replace(body, transformations+",", "", 1), w.Body.String())
+	assert.Equal(t, map[string]any{"dropped_fields": []string{"input_transformations"}}, relaycommon.PeekClaudeSanitizeAudit(c).Map())
 
 	w = httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(w)
@@ -551,5 +552,41 @@ func TestClaudeResponsePassesInputTransformationsThrough(t *testing.T) {
 	event := `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],` +
 		transformations + `,"usage":{"input_tokens":5,"output_tokens":1}}}`
 	require.Nil(t, HandleStreamResponseData(c, info, &ClaudeResponseInfo{Usage: &dto.Usage{}}, event))
-	assert.Contains(t, w.Body.String(), "data: "+event+"\n")
+	assert.Contains(t, w.Body.String(), "data: "+strings.Replace(event, transformations+",", "", 1)+"\n")
+	assert.Equal(t, map[string]any{"dropped_fields": []string{"input_transformations"}}, relaycommon.PeekClaudeSanitizeAudit(c).Map())
+}
+
+func TestClaudeHandlerRejectsUnclassifiedErrorEnvelope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, raw := range []string{`{"type":"error","error":{}}`, `{"type":"error","error":{"message":"private"},"provider_usage":{"credits":1}}`, `{"type":"error","provider_usage":{"credits":1}}`} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+		info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-fixture"}}
+		state := &ClaudeResponseInfo{}
+		err := HandleClaudeResponseData(c, info, state, &http.Response{StatusCode: 200, Header: make(http.Header)}, []byte(raw))
+		require.NotNil(t, err)
+		assert.Equal(t, http.StatusBadGateway, err.StatusCode)
+		assert.Empty(t, w.Body.Bytes())
+		assert.Nil(t, state.Usage)
+	}
+}
+
+func TestClaudeHandlerProjectsUnclassifiedErrorMember(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, errorValue := range []string{`{}`, `{"message":"extra"}`, `{"private":"secret"}`} {
+		raw := `{"type":"message","id":"fixture-id","content":[],"error":` + errorValue + `,"provider_usage":{"credits":1},"usage":{"input_tokens":1,"output_tokens":2,"cache_creation_input_tokens":24,"cache_creation":{"ephemeral_5m_input_tokens":11,"ephemeral_1h_input_tokens":13},"claude_cache_creation_5_m_tokens":11,"claude_cache_creation_1_h_tokens":13}}`
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+		info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-fixture"}}
+		state := &ClaudeResponseInfo{}
+		require.Nil(t, HandleClaudeResponseData(c, info, state, &http.Response{StatusCode: 200, Header: make(http.Header)}, []byte(raw)))
+		assert.NotContains(t, w.Body.String(), "provider_usage")
+		assert.NotContains(t, w.Body.String(), "claude_cache_creation_")
+		assert.Equal(t, "fixture-id", gjson.Get(w.Body.String(), "id").String())
+		require.NotNil(t, state.Usage.BillingUsage)
+		assert.Equal(t, 11, state.Usage.ClaudeCacheCreation5mTokens)
+		assert.Equal(t, 13, state.Usage.ClaudeCacheCreation1hTokens)
+	}
 }

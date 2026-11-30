@@ -31,7 +31,7 @@ const upstreamPrivateMessage = `{
   "stop_sequence": null,
   "stop_details": null,
   "container": {"id": "cont_1", "expires_at": "2026-12-01T00:00:00Z", "xpv": 1, "skills": [{"type": "anthropic", "skill_id": "s1", "version": "v1", "xpv": 2}]},
-  "diagnostics": {"cache_miss_reason": "prefix changed"},
+  "diagnostics": {"cache_miss_reason": {"type":"messages_changed","cache_missed_input_tokens":42}},
   "context_management": {"applied_edits": []},
   "xpv_private_flag": true,
   "usage": {
@@ -63,7 +63,7 @@ func TestProjectClaudeMessageKeepsDocumentedMembers(t *testing.T) {
 
 	// Documented members survive, including diagnostics, toolset_name, caller
 	// and the container.
-	assert.Equal(t, "prefix changed", gjson.GetBytes(out, "diagnostics.cache_miss_reason").String())
+	assert.Equal(t, "messages_changed", gjson.GetBytes(out, "diagnostics.cache_miss_reason.type").String())
 	assert.Equal(t, "weather-kit", gjson.GetBytes(out, "content.2.toolset_name").String())
 	assert.Equal(t, "direct", gjson.GetBytes(out, "content.2.caller.type").String())
 	assert.False(t, gjson.GetBytes(out, "content.2.caller.secret").Exists(), "unknown caller member must be dropped")
@@ -163,13 +163,16 @@ func TestProjectClaudeStreamFrames(t *testing.T) {
 	assert.True(t, gjson.Get(out, "message.diagnostics").Exists(), "diagnostics is a documented member and must stay")
 	assert.Equal(t, int64(21), gjson.Get(out, "message.usage.input_tokens").Int())
 
-	delta := `{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"考虑中"},"xpv":1}`
+	_, keep = projectFrame(t, `{"type":"content_block_start","index":1,"content_block":{"type":"thinking"}}`, audit, plan)
+	require.True(t, keep)
+	delta := `{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"考虑中","estimated_tokens":8},"xpv":1}`
 	out, keep = projectFrame(t, delta, audit, plan)
 	require.True(t, keep)
+	assert.Equal(t, "8", gjson.Get(out, "delta.estimated_tokens").Raw)
 	assert.Equal(t, "考虑中", gjson.Get(out, "delta.thinking").String())
 	assert.False(t, gjson.Get(out, "xpv").Exists())
 
-	sig := `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"` + testClaudeSignature + `"}}`
+	sig := `{"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"` + testClaudeSignature + `"}}`
 	out, keep = projectFrame(t, sig, audit, plan)
 	require.True(t, keep)
 	assert.Equal(t, testClaudeSignature, gjson.Get(out, "delta.signature").String())
@@ -182,7 +185,7 @@ func TestProjectClaudeStreamFrames(t *testing.T) {
 	assert.Equal(t, "max_tokens", gjson.Get(out, "delta.stop_reason").String())
 	assert.False(t, gjson.Get(out, "delta.xpv").Exists())
 
-	for _, frame := range []string{`{"type":"message_stop"}`, `{"type":"ping"}`, `{"type":"content_block_stop","index":2}`} {
+	for _, frame := range []string{`{"type":"content_block_stop","index":1}`, `{"type":"ping"}`, `{"type":"message_stop"}`} {
 		out, keep = projectFrame(t, frame, audit, plan)
 		require.True(t, keep, frame)
 		assert.Equal(t, gjson.Get(frame, "type").String(), gjson.Get(out, "type").String())
@@ -228,7 +231,9 @@ func TestProjectClaudeStreamSuppressesOrphanDeltasOfDroppedBlock(t *testing.T) {
 	_, keep = projectFrame(t, `{"type":"content_block_stop","index":3}`, nil, plan)
 	assert.False(t, keep, "stop of a dropped block must be suppressed")
 
-	// Other indexes keep flowing.
+	// Other started indexes keep flowing.
+	_, keep = projectFrame(t, `{"type":"content_block_start","index":1,"content_block":{"type":"text"}}`, nil, plan)
+	require.True(t, keep)
 	_, keep = projectFrame(t, `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"kept"}}`, nil, plan)
 	assert.True(t, keep)
 
@@ -236,7 +241,7 @@ func TestProjectClaudeStreamSuppressesOrphanDeltasOfDroppedBlock(t *testing.T) {
 	_, keep = projectFrame(t, `{"type":"message_start","message":{"id":"msg_2","type":"message","content":[]}}`, nil, plan)
 	require.True(t, keep)
 	_, keep = projectFrame(t, `{"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"fresh"}}`, nil, plan)
-	assert.True(t, keep, "index suppression must not leak into the next message")
+	assert.False(t, keep, "a new message requires a new block start")
 }
 
 func TestProjectClaudeMessageIsIdempotent(t *testing.T) {
@@ -245,4 +250,253 @@ func TestProjectClaudeMessageIsIdempotent(t *testing.T) {
 	assert.Equal(t, string(once), string(twice))
 	var generic map[string]any
 	require.NoError(t, json.Unmarshal(once, &generic))
+}
+
+func TestProjectClaudePublicLifecycle(t *testing.T) {
+	p := NewClaudeStreamPlan()
+	for _, tc := range []struct {
+		f    string
+		want int
+	}{
+		{`{"type":"message_start","message":{"content":[{"type":"private"},{"type":"text"}]}}`, -2},
+		{`{"type":"content_block_start","index":2,"content_block":{"type":"private"}}`, -1},
+		{`{"type":"content_block_start","index":3,"content_block":{"type":"text"}}`, 1},
+		{`{"type":"content_block_start","index":3,"content_block":{"type":"thinking"}}`, -1},
+		{`{"type":"content_block_delta","index":3,"delta":{"type":"thinking_delta"}}`, -1},
+		{`{"type":"content_block_delta","index":3,"delta":{"type":"text_delta"}}`, 1},
+		{`{"type":"content_block_stop","index":3}`, 1},
+		{`{"type":"content_block_stop","index":3}`, -1},
+		{`{"type":"content_block_start","index":3,"content_block":{"type":"thinking"}}`, 2},
+		{`{"type":"message_start","message":{"content":[]}}`, -2},
+		{`{"type":"content_block_stop","index":3}`, -1},
+		{`{"type":"content_block_start","content_block":{"type":"text"}}`, -1},
+		{`{"type":"content_block_start","index":"0","content_block":{"type":"text"}}`, -1},
+		{`{"type":"content_block_start","index":8,"content_block":{"type":"tool_use"}}`, 0},
+		{`{"type":"content_block_delta","index":8,"delta":{"type":"input_json_delta","partial_json":"\u007b"}}`, 0},
+	} {
+		out, k := projectFrame(t, tc.f, nil, p)
+		assert.Equal(t, tc.want != -1, k, tc.f)
+		if tc.want >= 0 {
+			assert.Equal(t, int64(tc.want), gjson.Get(out, "index").Int(), tc.f)
+		}
+		if v := gjson.Get(tc.f, "delta.partial_json"); v.Exists() {
+			assert.Equal(t, v.Raw, gjson.Get(out, "delta.partial_json").Raw)
+		}
+	}
+}
+func TestProjectClaudePublicDelta(t *testing.T) {
+	out, k := projectFrame(t, `{"type":"message_delta","delta":{"container":{"id":"c","secret":1,"skills":[{"skill_id":"s","secret":1}]},"stop_details":{"type":"refusal","category":null,"secret":1}},"usage":{"input_tokens":0,"output_tokens":3,"output_tokens_details":{"thinking_tokens":2},"cache_creation_input_tokens":4,"cache_read_input_tokens":5,"server_tool_use":{"web_fetch_requests":1},"cache_creation":{},"inference_geo":"us","service_tier":"standard","speed":"fast"}}`, nil, nil)
+	require.True(t, k)
+	assert.JSONEq(t, `{"container":{"id":"c","skills":[{"skill_id":"s"}]},"stop_details":{"type":"refusal","category":null}}`, gjson.Get(out, "delta").Raw)
+	assert.JSONEq(t, `{"input_tokens":0,"output_tokens":3,"output_tokens_details":{"thinking_tokens":2},"cache_creation_input_tokens":4,"cache_read_input_tokens":5,"server_tool_use":{"web_fetch_requests":1}}`, gjson.Get(out, "usage").Raw)
+}
+func TestProjectClaudePublicBeta(t *testing.T) {
+	for _, b := range []string{`{"type":"compaction","content":null,"encrypted_content":"\u0041","signature":"s","tool_changes":[]}`, `{"type":"fallback","from":{"model":"a"},"to":{"model":"b"},"trigger":{"type":"refusal","category":null}}`, `{"type":"mcp_tool_listing","mcp_server_name":"s","tools":[{"name":"t","description":"d","input_schema":{ "x" : 1e2 }}]}`, `{"type":"advisor_tool_result","tool_use_id":"srvtoolu_a","content":{"type":"advisor_redacted_result","encrypted_content":"s","stop_reason":null}}`} {
+		t.Run(gjson.Get(b, "type").String(), func(t *testing.T) {
+			dirty := strings.TrimSuffix(b, "}") + `,"private":1}`
+			out := ProjectClaudeMessage([]byte(`{"content":[`+dirty+`]}`), nil)
+			assert.JSONEq(t, b, gjson.GetBytes(out, "content.0").Raw)
+			p := NewClaudeStreamPlan()
+			start, k := projectFrame(t, `{"type":"content_block_start","index":0,"content_block":`+dirty+`}`, nil, p)
+			assert.True(t, k)
+			assert.JSONEq(t, b, gjson.Get(start, "content_block").Raw)
+			if gjson.Get(b, "type").String() == "compaction" {
+				d, k := projectFrame(t, `{"type":"content_block_delta","index":0,"delta":{"type":"compaction_delta","content":null,"encrypted_content":"\u0041","private":1}}`, nil, p)
+				require.True(t, k)
+				assert.Equal(t, `{"type":"compaction_delta","content":null,"encrypted_content":"\u0041"}`, gjson.Get(d, "delta").Raw)
+			}
+		})
+	}
+}
+func TestProjectClaudePublicAuditAndRaw(t *testing.T) {
+	a := relaycommon.NewResponsesSanitizeAudit()
+	projectFrame(t, `{"type":"message_delta","delta":{}}`, a, nil)
+	assert.Empty(t, a.Map())
+	a = relaycommon.NewResponsesSanitizeAudit()
+	for range 2 {
+		projectFrame(t, `{"type":"message_delta","delta":{},"usage":{},"provider_usage":"secret","extension":"secret"}`, a, nil)
+		projectFrame(t, `{"type":"ping","extra":"secret"}`, a, nil)
+	}
+	fields, _ := a.Map()["dropped_fields"].([]string)
+	assert.ElementsMatch(t, []string{"provider_usage", "extension", "extra"}, fields)
+	raw := `{"id":"\u0041","content":[{"type":"tool_use","id":"\u0042","input":{ "n" : 1e2 },"caller":{ "type" : "direct" }},{"type":"thinking","signature":"\u0043"},{"type":"text","text":"\u0044"}]}`
+	out := ProjectClaudeMessage([]byte(raw), nil)
+	for _, path := range []string{"id", "content.0.id", "content.0.input", "content.0.caller", "content.1.signature", "content.2.text"} {
+		assert.Equal(t, gjson.Get(raw, path).Raw, gjson.GetBytes(out, path).Raw, path)
+	}
+}
+
+func TestProjectClaudePublicFixedChildren(t *testing.T) {
+	a := relaycommon.NewResponsesSanitizeAudit()
+	out, _ := projectFrame(t, `{"type":"message_delta","delta":{"container":{"skills":{"secret":1}},"stop_details":[{"secret":2}]}}`, a, nil)
+	assert.JSONEq(t, `{"container":{}}`, gjson.Get(out, "delta").Raw)
+	raw := `{"content":[{"type":"fallback","from":{"model":"a","private":1},"to":{"model":"b","private":1},"trigger":{"type":"refusal","category":null,"private":1}},{"type":"mcp_tool_listing","tools":[{"input_schema":{ "private" : 1e2 },"private":1}]},{"type":"advisor_tool_result","content":{"type":"advisor_result","text":"x","stop_reason":null,"private":1}}]}`
+	v := ProjectClaudeMessage([]byte(raw), a)
+	assert.JSONEq(t, `[{"type":"fallback","from":{"model":"a"},"to":{"model":"b"},"trigger":{"type":"refusal","category":null}},{"type":"mcp_tool_listing","tools":[{"input_schema":{"private":100}}]},{"type":"advisor_tool_result","content":{"type":"advisor_result","text":"x","stop_reason":null}}]`, gjson.GetBytes(v, "content").Raw)
+	assert.Equal(t, `{ "private" : 1e2 }`, gjson.GetBytes(v, "content.1.tools.0.input_schema").Raw)
+}
+
+func TestProjectClaudePublicDuplicateNestedField(t *testing.T) {
+	out, k := projectFrame(t, `{"type":"message_delta","delta":{"container":{"id":"c"},"container":{"id":"d","private":1}}}`, nil, nil)
+	require.True(t, k)
+	assert.NotContains(t, out, `"private"`)
+	assert.Equal(t, 1, strings.Count(out, `"container"`))
+}
+
+func TestProjectClaudePublicDroppedReplacement(t *testing.T) {
+	p := NewClaudeStreamPlan()
+	a := relaycommon.NewResponsesSanitizeAudit()
+	_, k := projectFrame(t, `{"type":"content_block_start","index":4,"content_block":{"type":"text"}}`, a, p)
+	require.True(t, k)
+	for _, f := range []string{`{"type":"content_block_start","index":4,"content_block":{"type":"private"}}`, `{"type":"content_block_delta","index":4,"delta":{"type":"text_delta","text":"private"}}`, `{"type":"content_block_stop","index":4}`} {
+		_, k = projectFrame(t, f, a, p)
+		assert.False(t, k, f)
+	}
+	frames, _ := a.Map()["dropped_frames"].([]string)
+	assert.ElementsMatch(t, []string{"content_block_start", "content_block_delta", "content_block_stop"}, frames)
+}
+
+func TestProjectClaudeSuccessWithUnclassifiedError(t *testing.T) {
+	for _, errorValue := range []string{`{}`, `{"message":"extra"}`, `{"private":"secret"}`} {
+		raw := []byte(`{"type":"message","id":"fixture-id","content":[],"error":` + errorValue + `,"provider_usage":{"secret":1},"usage":{"input_tokens":1,"output_tokens":2,"billing_usage":{"secret":1}}}`)
+		out := ProjectClaudeMessage(raw, nil)
+		assert.NotContains(t, string(out), "provider_usage")
+		assert.NotContains(t, string(out), "billing_usage")
+		assert.NotContains(t, string(out), `"error"`)
+		assert.Equal(t, "fixture-id", gjson.GetBytes(out, "id").String())
+	}
+}
+
+func TestProjectClaudeErrorDropsPrivateFields(t *testing.T) {
+	raw := []byte(`{"type":"error","error":{"type":"overloaded_error","message":"busy","private":"secret"},"provider_usage":{"secret":1}}`)
+	assert.JSONEq(t, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`, string(ProjectClaudeMessage(raw, nil)))
+}
+
+func TestProjectClaudeStableEnvelopeAndDiagnostics(t *testing.T) {
+	for _, reason := range []string{"model_changed", "system_changed", "tools_changed", "messages_changed", "previous_message_not_found", "unavailable"} {
+		raw := `{"type":"message","content":[],"diagnostics":{"cache_miss_reason":{"type":"` + reason + `","cache_missed_input_tokens":1e2,"private_reason":"secret"},"private_diag":"secret"},"input_transformations":[],"usage":{"input_tokens":1,"output_tokens":2}}`
+		audit := relaycommon.NewResponsesSanitizeAudit()
+		out := ProjectClaudeMessage([]byte(raw), audit)
+		assert.NotContains(t, string(out), "private_")
+		assert.False(t, gjson.GetBytes(out, "input_transformations").Exists())
+		assert.Equal(t, reason, gjson.GetBytes(out, "diagnostics.cache_miss_reason.type").String())
+		if reason == "previous_message_not_found" || reason == "unavailable" {
+			assert.False(t, gjson.GetBytes(out, "diagnostics.cache_miss_reason.cache_missed_input_tokens").Exists())
+		} else {
+			assert.Equal(t, "1e2", gjson.GetBytes(out, "diagnostics.cache_miss_reason.cache_missed_input_tokens").Raw)
+		}
+		fields, _ := audit.Map()["dropped_fields"].([]string)
+		assert.Contains(t, fields, "diagnostics.private_diag")
+		assert.Contains(t, fields, "diagnostics.cache_miss_reason.private_reason")
+		assert.Contains(t, fields, "input_transformations")
+	}
+	for _, raw := range []string{`{"diagnostics":null}`, `{"diagnostics":{"cache_miss_reason":null}}`} {
+		assert.JSONEq(t, raw, string(ProjectClaudeMessage([]byte(raw), nil)))
+	}
+}
+
+func TestProjectClaudeCallerVariants(t *testing.T) {
+	for _, kind := range []string{"direct", "code_execution_20250825", "code_execution_20260120"} {
+		raw := `{"content":[{"type":"tool_use","id":"fixture-id","name":"f","input":{ "n" : 1e2 },"caller":{"type":"` + kind + `","tool_id":"srvtoolu_fixture","private":"secret"}}]}`
+		out := ProjectClaudeMessage([]byte(raw), nil)
+		assert.NotContains(t, string(out), "private")
+		assert.Equal(t, kind, gjson.GetBytes(out, "content.0.caller.type").String())
+		assert.Equal(t, kind != "direct", gjson.GetBytes(out, "content.0.caller.tool_id").Exists())
+		assert.Equal(t, gjson.Get(raw, "content.0.input").Raw, gjson.GetBytes(out, "content.0.input").Raw)
+	}
+	raw := `{"content":[{"type":"tool_use","id":"fixture-id","input":{},"caller":{ "type" : "direct" }}]}`
+	out := ProjectClaudeMessage([]byte(raw), nil)
+	assert.Equal(t, gjson.Get(raw, "content.0.caller").Raw, gjson.GetBytes(out, "content.0.caller").Raw)
+}
+
+func TestProjectClaudeOpaqueResultPayloadBytes(t *testing.T) {
+	// Reference documents and server results are replayed verbatim inside a
+	// filtered public block. Include every documented citation variant.
+	for _, citation := range []string{
+		`{ "type":"char_location", "cited_text":"\u0042", "document_index":0, "document_title":null, "file_id":null, "start_char_index":0, "end_char_index":1 }`,
+		`{ "type":"page_location", "cited_text":"\u0042", "document_index":0, "document_title":null, "file_id":null, "start_page_number":1, "end_page_number":2 }`,
+		`{ "type":"content_block_location", "cited_text":"\u0042", "document_index":0, "document_title":null, "file_id":null, "start_block_index":0, "end_block_index":1 }`,
+		`{ "type":"web_search_result_location", "cited_text":"\u0042", "encrypted_index":"fixture-index", "title":null, "url":"https://example.com" }`,
+		`{ "type":"search_result_location", "cited_text":"\u0042", "search_result_index":0, "source":"fixture-source", "title":null, "start_block_index":0, "end_block_index":1 }`,
+	} {
+		raw := `{"content":[{"type":"text","text":"\u0041","citations":[` + citation + `],"private_shell":1}]}`
+		out := ProjectClaudeMessage([]byte(raw), nil)
+		assert.Equal(t, gjson.Get(raw, "content.0.citations").Raw, gjson.GetBytes(out, "content.0.citations").Raw)
+		assert.Equal(t, gjson.Get(raw, "content.0.text").Raw, gjson.GetBytes(out, "content.0.text").Raw)
+		assert.NotContains(t, string(out), "private_shell")
+		frame := `{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":` + citation + `,"private_shell":1}}`
+		projected, keep := ProjectClaudeStreamFrame([]byte(frame), nil, nil)
+		require.True(t, keep)
+		assert.Equal(t, citation, gjson.GetBytes(projected, "delta.citation").Raw)
+		assert.NotContains(t, string(projected), "private_shell")
+	}
+	for kind, content := range map[string]string{
+		"web_search_tool_result":                 `[{ "type":"web_search_result", "url":"https://example.com", "title":"fixture", "page_age":null, "encrypted_content":"\u0041" }]`,
+		"web_fetch_tool_result":                  `{ "type":"web_fetch_result", "url":"https://example.com", "retrieved_at":null, "content":{"type":"document","citations":null,"source":{"type":"text","media_type":"text/plain","data":"\u0041"},"title":null} }`,
+		"tool_search_tool_result":                `{ "type":"tool_search_tool_search_result", "tool_references":[{"type":"tool_reference","tool_name":"fixture"}] }`,
+		"code_execution_tool_result":             `{ "type":"code_execution_result", "return_code":0, "stderr":"", "stdout":"\u0041", "content":[] }`,
+		"bash_code_execution_tool_result":        `{ "type":"bash_code_execution_result", "return_code":0, "stderr":"", "stdout":"\u0041", "content":[] }`,
+		"text_editor_code_execution_tool_result": `{ "type":"text_editor_code_execution_view_result", "content":"\u0041", "file_type":"text", "num_lines":1, "start_line":1, "total_lines":1 }`,
+		"mcp_tool_result":                        `[{ "type":"text", "text":"\u0041" }]`,
+	} {
+		raw := `{"content":[{"type":"` + kind + `","tool_use_id":"fixture-id","content":` + content + `,"private_shell":1}]}`
+		out := ProjectClaudeMessage([]byte(raw), nil)
+		assert.Equal(t, content, gjson.GetBytes(out, "content.0.content").Raw)
+		assert.NotContains(t, string(out), "private_shell")
+	}
+}
+
+func TestProjectClaudeProtocolShells(t *testing.T) {
+	for _, tc := range []struct{ kind, content string }{
+		{"web_search_tool_result", `[{"type":"web_search_result","url":"https://example.com","title":"fixture","page_age":null,"encrypted_content":"\u0041","private_nested":"secret"}]`},
+		{"web_fetch_tool_result", `{"type":"web_fetch_result","url":"https://example.com","retrieved_at":null,"private_nested":"secret","content":{"type":"document","title":null,"private_nested":"secret","citations":{"enabled":true,"private_nested":"secret"},"source":{"type":"text","media_type":"text/plain","data":"\u0042","private_nested":"secret"}}}`},
+		{"code_execution_tool_result", `{"type":"code_execution_result","return_code":1e2,"stdout":"\u0043","stderr":"","private_nested":"secret","content":[{"type":"code_execution_output","file_id":"\u0044","private_nested":"secret"}]}`},
+		{"code_execution_tool_result", `{"type":"encrypted_code_execution_result","return_code":0,"encrypted_stdout":"\u0045","stderr":"","content":[],"private_nested":"secret"}`},
+		{"bash_code_execution_tool_result", `{"type":"bash_code_execution_result","return_code":0,"stdout":"\u0046","stderr":"","content":[{"type":"bash_code_execution_output","file_id":"\u0047","private_nested":"secret"}],"private_nested":"secret"}`},
+		{"text_editor_code_execution_tool_result", `{"type":"text_editor_code_execution_view_result","content":"\u0048","file_type":"text","num_lines":1e2,"start_line":null,"total_lines":null,"private_nested":"secret"}`},
+		{"text_editor_code_execution_tool_result", `{"type":"text_editor_code_execution_create_result","is_file_update":false,"private_nested":"secret"}`},
+		{"text_editor_code_execution_tool_result", `{"type":"text_editor_code_execution_str_replace_result","lines":["\u0049"],"new_lines":null,"new_start":null,"old_lines":null,"old_start":null,"private_nested":"secret"}`},
+		{"tool_search_tool_result", `{"type":"tool_search_tool_search_result","tool_references":[{"type":"tool_reference","tool_name":"\u004a","private_nested":"secret"}],"private_nested":"secret"}`},
+		{"mcp_tool_result", `[{"type":"text","text":"\u004b","private_nested":"secret"}]`},
+	} {
+		raw := `{"content":[{"type":"` + tc.kind + `","tool_use_id":"fixture-id","content":` + tc.content + `}]}`
+		audit := relaycommon.NewResponsesSanitizeAudit()
+		out := ProjectClaudeMessage([]byte(raw), audit)
+		assert.NotContains(t, string(out), "private_nested", tc.kind)
+		assert.NotContains(t, string(out), "secret", tc.kind)
+		require.True(t, gjson.GetBytes(out, "content.0.content").Exists(), tc.kind)
+		assert.NotEmpty(t, audit.Map(), tc.kind)
+		for _, path := range []string{"stdout", "encrypted_stdout", "content", "return_code", "content.0.file_id", "tool_references.0.tool_name", "content.source.data", "lines"} {
+			before := gjson.Get(tc.content, path)
+			if before.Exists() && !before.IsObject() && !before.IsArray() || path == "lines" && before.Exists() {
+				assert.Equal(t, before.Raw, gjson.GetBytes(out, "content.0.content."+path).Raw, tc.kind+" "+path)
+			}
+		}
+	}
+	citation := `{"type":"char_location","cited_text":"\u0041","document_index":1e2,"document_title":null,"file_id":null,"start_char_index":0,"end_char_index":1,"private_nested":"secret"}`
+	raw := `{"content":[{"type":"text","text":"\u0042","citations":[` + citation + `]}]}`
+	out := ProjectClaudeMessage([]byte(raw), nil)
+	assert.NotContains(t, string(out), "private_nested")
+	assert.Equal(t, `"\u0041"`, gjson.GetBytes(out, "content.0.citations.0.cited_text").Raw)
+	frame := `{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":` + citation + `}}`
+	projected, keep := ProjectClaudeStreamFrame([]byte(frame), nil, nil)
+	require.True(t, keep)
+	assert.NotContains(t, string(projected), "private_nested")
+	assert.Equal(t, `"\u0041"`, gjson.GetBytes(projected, "delta.citation.cited_text").Raw)
+}
+
+func TestProjectClaudeMCPTextCitations(t *testing.T) {
+	const citation = `{ "type":"char_location", "cited_text":"\u0041", "document_index":1e2, "document_title":null, "file_id":null, "start_char_index":0, "end_char_index":1 }`
+	for _, poison := range []string{"", `,"private_nested":"secret"`} {
+		raw := `{"content":[{"type":"mcp_tool_result","tool_use_id":"fixture-id","content":[{ "type":"text", "text":"\u0042", "citations":[` + citation[:len(citation)-1] + poison + `}]}]}]}`
+		out := ProjectClaudeMessage([]byte(raw), nil)
+		require.True(t, gjson.GetBytes(out, "content.0.content.0.citations.0").IsObject())
+		assert.NotContains(t, string(out), "private_nested")
+		for _, path := range []string{"content.0.content.0.text", "content.0.content.0.citations.0.cited_text", "content.0.content.0.citations.0.document_index"} {
+			assert.Equal(t, gjson.Get(raw, path).Raw, gjson.GetBytes(out, path).Raw, path)
+		}
+		if poison == "" {
+			assert.Equal(t, gjson.Get(raw, "content.0.content").Raw, gjson.GetBytes(out, "content.0.content").Raw)
+		}
+	}
 }
