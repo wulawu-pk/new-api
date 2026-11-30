@@ -53,6 +53,8 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
 		responseBody = helper.SanitizeChatUsageBytes(responseBody)
+	} else if info.RelayFormat == types.RelayFormatClaude {
+		responseBody = helper.ClaudeUsageForClient(c, responseBody)
 	}
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 	return usage, nil
@@ -148,6 +150,8 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
 		responseBody = helper.SanitizeChatUsageBytes(responseBody)
+	} else if info.RelayFormat == types.RelayFormatClaude {
+		responseBody = helper.ClaudeUsageForClient(c, responseBody)
 	}
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 	return usage, nil
