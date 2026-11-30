@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -22,6 +24,19 @@ import (
 func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 
 	info.InitChannelMeta(c)
+
+	// Gemini channels deliberately do not serve the Claude shape: the
+	// conversion is lossy enough (narrower usage, dropped thinking signatures)
+	// that a customer comparing the two surfaces sees different answers for the
+	// same model. Refuse it with a message the customer can act on instead.
+	if !claudeFormatSupportedByChannel(info.ChannelType) {
+		return types.NewErrorWithStatusCode(
+			errors.New(i18n.T(c, i18n.MsgRelayClaudeFormatUnsupported)),
+			types.ErrorCodeInvalidRequest,
+			http.StatusBadRequest,
+			types.ErrOptionWithSkipRetry(),
+		)
+	}
 
 	claudeReq, ok := info.Request.(*dto.ClaudeRequest)
 
@@ -154,4 +169,11 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), nil)
 	return nil
+}
+
+// claudeFormatSupportedByChannel reports whether a channel type may answer a
+// Claude-shaped (/v1/messages) request. Only Gemini is excluded: its conversion
+// cannot reproduce the Claude response contract faithfully.
+func claudeFormatSupportedByChannel(channelType int) bool {
+	return channelType != constant.ChannelTypeGemini
 }
