@@ -80,6 +80,44 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+// ParseStopSequences 把 chat 请求里的 stop 字段（字符串或字符串数组）
+// 归一成字符串列表，空串和非法元素丢掉。
+func ParseStopSequences(stop any) []string {
+	switch v := stop.(type) {
+	case nil:
+		return nil
+	case string:
+		if v == "" {
+			return nil
+		}
+		return []string{v}
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, s := range v {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
 type RelayInfo struct {
 	TokenId           int
 	TokenKey          string
@@ -108,6 +146,10 @@ type RelayInfo struct {
 	RequestURLPath     string
 	RequestHeaders     map[string]string
 	ShouldIncludeUsage bool
+	// ClientStopSequences 是客户端在 chat 请求里给的停止词（字符串或字符串
+	// 数组两种写法）。上游 GPT 后端收下这个字段但从不执行，所以回包要由
+	// OpenAI 适配器自己按停止词截断。
+	ClientStopSequences []string
 	DisablePing        bool // 是否禁止向下游发送自定义 Ping
 	ClientWs           *websocket.Conn
 	TargetWs           *websocket.Conn

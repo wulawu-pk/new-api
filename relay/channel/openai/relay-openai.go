@@ -125,8 +125,12 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
+	stopFilter := newChatStopFilter(info)
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if stopFilter != nil && len(data) > 0 {
+			data = stopFilter.FilterChunk(data)
+		}
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
 				common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
@@ -148,6 +152,10 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	})
 
 	info.StreamStatus.RequireTerminal()
+
+	if stopFilter != nil {
+		lastStreamData = stopFilter.InjectTail(lastStreamData)
+	}
 
 	// 处理最后的响应
 	shouldSendLastResp := true
@@ -381,6 +389,10 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 			return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
 		responseBody = geminiRespStr
+	}
+
+	if isCompatibleChat(info) && len(info.ClientStopSequences) > 0 {
+		responseBody = trimChatCompletionsBody(responseBody, info.ClientStopSequences)
 	}
 
 	service.IOCopyBytesGracefully(c, resp, responseBody)
