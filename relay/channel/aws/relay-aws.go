@@ -371,6 +371,6 @@ func handleNovaRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) 
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}
-	c.Data(http.StatusOK, "application/json; charset=utf-8", helper.NormalizeChatCompletionID(responseBody))
+	c.Data(http.StatusOK, "application/json; charset=utf-8", helper.NormalizeChatCompletion(responseBody))
 	return nil, &response.Usage
 }

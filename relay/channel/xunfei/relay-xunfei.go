@@ -148,7 +148,7 @@ func xunfeiStreamHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, a
 				common.SysLog(common.LogText("error marshalling stream response: %s", err.Error()))
 				return true
 			}
-			c.Render(-1, common.CustomEvent{Data: "data: " + string(helper.NormalizeChatCompletionID(jsonResponse))})
+			c.Render(-1, common.CustomEvent{Data: "data: " + string(helper.NormalizeChatCompletion(jsonResponse))})
 			return true
 		case <-stopChan:
 			c.Render(-1, common.CustomEvent{Data: "data: [DONE]"})
@@ -196,7 +196,7 @@ func xunfeiHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, appId s
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
 	c.Writer.Header().Set("Content-Type", "application/json")
-	_, _ = c.Writer.Write(helper.NormalizeChatCompletionID(jsonResponse))
+	_, _ = c.Writer.Write(helper.NormalizeChatCompletion(jsonResponse))
 	return &usage, nil
 }
 

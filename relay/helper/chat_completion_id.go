@@ -10,17 +10,14 @@ import (
 // NormalizeChatCompletionID changes only the top-level ID of a chat completion.
 // Splicing the string value preserves all other response bytes.
 func NormalizeChatCompletionID(payload []byte) []byte {
-	if !gjson.ValidBytes(payload) {
+	root := parseChatCompletion(payload)
+	if !root.Exists() {
 		return payload
 	}
-	root := gjson.ParseBytes(payload)
-	if !root.IsObject() {
-		return payload
-	}
-	object := root.Get("object").String()
-	if object != "chat.completion" && object != "chat.completion.chunk" {
-		return payload
-	}
+	return normalizeChatCompletionID(payload, root)
+}
+
+func normalizeChatCompletionID(payload []byte, root gjson.Result) []byte {
 	var out []byte
 	start := 0
 	root.ForEach(func(key, id gjson.Result) bool {

@@ -155,7 +155,7 @@ func ollamaStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	var toolCallIndex int
 	start := helper.GenerateStartEmptyResponse(responseId, created, model, nil)
 	if data, err := common.Marshal(start); err == nil {
-		_ = helper.StringData(c, string(helper.NormalizeChatCompletionID(data)))
+		_ = helper.StringData(c, string(helper.NormalizeChatCompletion(data)))
 	}
 
 	for scanner.Scan() {
@@ -177,14 +177,14 @@ func ollamaStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		if !chunk.Done {
 			delta, _ := buildOllamaStreamDelta(&chunk, responseId, created, model, &toolCallIndex)
 			if data, err := common.Marshal(delta); err == nil {
-				_ = helper.StringData(c, string(helper.NormalizeChatCompletionID(data)))
+				_ = helper.StringData(c, string(helper.NormalizeChatCompletion(data)))
 			}
 			continue
 		}
 		// done frame
 		if delta, hasPayload := buildOllamaStreamDelta(&chunk, responseId, created, model, &toolCallIndex); hasPayload {
 			if data, err := common.Marshal(delta); err == nil {
-				_ = helper.StringData(c, string(helper.NormalizeChatCompletionID(data)))
+				_ = helper.StringData(c, string(helper.NormalizeChatCompletion(data)))
 			}
 		}
 		// finalize once and break loop
@@ -201,13 +201,13 @@ func ollamaStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		// emit stop delta
 		if stop := helper.GenerateStopResponse(responseId, created, model, finishReason); stop != nil {
 			if data, err := common.Marshal(stop); err == nil {
-				_ = helper.StringData(c, string(helper.NormalizeChatCompletionID(data)))
+				_ = helper.StringData(c, string(helper.NormalizeChatCompletion(data)))
 			}
 		}
 		// emit usage frame
 		if final := helper.GenerateFinalUsageResponse(responseId, created, model, *usage); final != nil {
 			if data, err := common.Marshal(final); err == nil {
-				_ = helper.StringData(c, string(helper.NormalizeChatCompletionID(data)))
+				_ = helper.StringData(c, string(helper.NormalizeChatCompletion(data)))
 			}
 		}
 		// send [DONE]
@@ -348,7 +348,7 @@ func ollamaChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 		Usage: *usage,
 	}
 	out, _ := common.Marshal(full)
-	service.IOCopyBytesGracefully(c, resp, helper.NormalizeChatCompletionID(out))
+	service.IOCopyBytesGracefully(c, resp, helper.NormalizeChatCompletion(out))
 	return usage, nil
 }
 

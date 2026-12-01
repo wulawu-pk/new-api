@@ -236,7 +236,7 @@ func handleFinalStream(c *gin.Context, info *relaycommon.RelayInfo, resp *dto.Ch
 		// Same public usage shape as every other chunk (HandleFinalResponse
 		// would re-marshal the full struct).
 		if info.ShouldIncludeUsage && resp.Usage != nil {
-			if err := helper.StringData(c, string(helper.NormalizeChatCompletionID(streamData))); err != nil {
+			if err := helper.StringData(c, string(helper.NormalizeChatCompletion(streamData))); err != nil {
 				return err
 			}
 		}
@@ -550,7 +550,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
-		responseBody = helper.NormalizeChatCompletionID(scrubUsageAt(responseBody, "usage"))
+		responseBody = helper.NormalizeChatCompletion(scrubUsageAt(responseBody, "usage"))
 	case types.RelayFormatClaude:
 		convertResult, err := service.ConvertResponse(c, info, types.RelayFormatClaude, fullTextResponse)
 		if err != nil {

@@ -30,7 +30,7 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 		if chat {
 			data = string(cleanChatBody(c, cleanChatChoices(c, common.StringToByteSlice(data))))
 		}
-		return helper.StringData(c, string(helper.NormalizeChatCompletionID([]byte(data))))
+		return helper.StringData(c, string(helper.NormalizeChatCompletion([]byte(data))))
 	}
 
 	var lastStreamResponse dto.ChatCompletionsStreamResponse
@@ -360,7 +360,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 				responseBody = cleanChatBody(c, responseBody)
 			}
 		}
-		responseBody = helper.NormalizeChatCompletionID(responseBody)
+		responseBody = helper.NormalizeChatCompletion(responseBody)
 	case types.RelayFormatClaude:
 		convertResult, err := service.ConvertResponse(c, info, types.RelayFormatClaude, &simpleResponse)
 		if err != nil {
