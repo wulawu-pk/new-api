@@ -295,7 +295,7 @@ func ObjectData(c *gin.Context, object any) error {
 	if err != nil {
 		return fmt.Errorf("error marshalling object: %w", err)
 	}
-	return StringData(c, string(jsonData))
+	return StringData(c, string(NormalizeChatCompletionID(jsonData)))
 }
 
 func Done(c *gin.Context) {

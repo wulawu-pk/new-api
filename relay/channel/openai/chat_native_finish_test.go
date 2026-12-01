@@ -58,7 +58,9 @@ func TestNativeFinishHandler(t *testing.T) {
 			require.Equal(t, "stop", gjson.Get(wire, "choices.0.finish_reason").String())
 			require.Equal(t, "209", gjson.Get(wire, "usage.prompt_tokens").Raw)
 			if !tc.force && !tc.estimate {
-				require.Equal(t, strings.Replace(grok, `"native_finish_reason":"stop",`, "", 1), wire)
+				expected := strings.Replace(grok, `"native_finish_reason":"stop",`, "", 1)
+				expected = strings.Replace(expected, `"id":"52300937-..."`, `"id":"chatcmpl-52300937-..."`, 1)
+				require.Equal(t, expected, wire)
 			}
 		})
 	}
@@ -81,7 +83,7 @@ func TestNativeFinishDeepSeekPassthrough(t *testing.T) {
 	w, c, info := compatibleChatContext()
 	_, apiErr := OpenaiHandler(c, info, &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))})
 	require.Nil(t, apiErr)
-	require.Equal(t, raw, w.Body.String())
+	require.Equal(t, strings.Replace(raw, `"id":"fb9d9afe-386b-4d96-99df-bec7d845a36c"`, `"id":"chatcmpl-fb9d9afe-386b-4d96-99df-bec7d845a36c"`, 1), w.Body.String())
 }
 
 func TestNativeFinishStream(t *testing.T) {

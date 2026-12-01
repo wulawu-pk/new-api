@@ -34,7 +34,7 @@ func writeChatStreamObject(c *gin.Context, info *relaycommon.RelayInfo, response
 	if err != nil {
 		return err
 	}
-	return helper.StringData(c, string(body))
+	return helper.StringData(c, string(helper.NormalizeChatCompletionID(body)))
 }
 
 // Splice only affected choice objects into the wire copy. Walk each choices

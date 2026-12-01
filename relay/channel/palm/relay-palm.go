@@ -83,7 +83,7 @@ func palmStreamHandler(c *gin.Context, resp *http.Response) (*types.NewAPIError,
 			stopChan <- true
 			return
 		}
-		dataChan <- string(jsonResponse)
+		dataChan <- string(helper.NormalizeChatCompletionID(jsonResponse))
 		stopChan <- true
 	}()
 	helper.SetEventStreamHeaders(c)

@@ -391,7 +391,7 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 			response := helper.GenerateFinalUsageResponse(claudeInfo.ResponseId, claudeInfo.Created, info.UpstreamModelName, openAIUsage)
 			data, err := common.Marshal(response)
 			if err == nil {
-				err = helper.StringData(c, string(helper.SanitizeChatUsageBytes(data)))
+				err = helper.StringData(c, string(helper.NormalizeChatCompletionID(helper.SanitizeChatUsageBytes(data))))
 			}
 			if err != nil {
 				common.SysLog(common.LogText("send final response failed: %s", err.Error()))
@@ -494,7 +494,7 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
-		responseData = helper.SanitizeChatUsageBytes(responseData)
+		responseData = helper.NormalizeChatCompletionID(helper.SanitizeChatUsageBytes(responseData))
 	case types.RelayFormatOpenAIResponses:
 		convertResult, err := service.ConvertResponse(c, info, types.RelayFormatOpenAIResponses, &claudeResponse)
 		if err != nil {

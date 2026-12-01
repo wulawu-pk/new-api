@@ -52,7 +52,7 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	}
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
-		responseBody = helper.SanitizeChatUsageBytes(responseBody)
+		responseBody = helper.NormalizeChatCompletionID(helper.SanitizeChatUsageBytes(responseBody))
 	} else if info.RelayFormat == types.RelayFormatClaude {
 		responseBody = helper.ClaudeUsageForClient(c, responseBody)
 	}
@@ -149,7 +149,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 	}
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
-		responseBody = helper.SanitizeChatUsageBytes(responseBody)
+		responseBody = helper.NormalizeChatCompletionID(helper.SanitizeChatUsageBytes(responseBody))
 	} else if info.RelayFormat == types.RelayFormatClaude {
 		responseBody = helper.ClaudeUsageForClient(c, responseBody)
 	}
@@ -240,7 +240,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		if err != nil {
 			return err
 		}
-		return helper.StringData(c, string(helper.SanitizeChatUsageBytes(data)))
+		return helper.StringData(c, string(helper.NormalizeChatCompletionID(helper.SanitizeChatUsageBytes(data))))
 	}
 	sendStreamResult := func(result relayconvert.ResponseResult) bool {
 		switch value := result.Value.(type) {
