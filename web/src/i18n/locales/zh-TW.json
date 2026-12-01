@@ -7623,7 +7623,7 @@
     "GPT Main": "GPT 主力",
     "Low price; every request carries about 20K extra tokens of system prompt.": "價格低，每次請求會額外帶約 2 萬 token 的系統提示詞。",
     "Claude kiro": "Claude kiro",
-    "Billed per credit at $0.25; credits are not proportional to tokens. Works with any client.": "按 credit 計費，每 credit $0.25，credit 和 token 數不成固定比例。任意用戶端都能用。",
+    "Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "按 credit 計費，不按 token，credit 和 token 數不成固定比例。任意用戶端都能用。",
     "Claude ccmax": "Claude ccmax",
     "Only accepts requests sent by Claude Code; other clients get 502.": "只接受 Claude Code 發出的請求，其他用戶端會回傳 502。",
     "Gemini Ultra": "Gemini Ultra",
