@@ -22,6 +22,8 @@ import { useTranslation } from 'react-i18next'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { cn } from '@/lib/utils'
 
+import { useCreditGroupLabel } from '@/features/pricing/hooks/use-credit-group-labels'
+
 import type { UserGroup } from '../../hooks/use-user-groups'
 import { groupName, groupNote, ratioLabel } from '../../lib/groups'
 
@@ -48,6 +50,10 @@ type GroupPickerProps = {
  */
 export function GroupPicker(props: GroupPickerProps) {
   const { t } = useTranslation()
+  // A credit-billed group quotes the price of one credit, which lives in the
+  // models' billing expressions. Reading it here keeps the picker in step with
+  // whatever the administrator prices, instead of a constant that goes stale.
+  const creditLabel = useCreditGroupLabel()
   const listRef = useRef<HTMLDivElement>(null)
 
   // Editing a key whose group sits below the fold: bring it into view once.
@@ -96,7 +102,8 @@ export function GroupPicker(props: GroupPickerProps) {
             />
             <span>{groupName(group.key, t, group.desc)}</span>
             <em className='text-t-dim font-mono text-[12.5px] not-italic'>
-              {ratioLabel(group.key, group.ratio)}
+              {creditLabel(group.key, group.ratio) ??
+                ratioLabel(group.key, group.ratio)}
             </em>
             <small className='text-t-dim col-[2/4] -mt-0.5 text-[12.5px] leading-[1.6]'>
               {groupNote(group.key, t, group.desc)}

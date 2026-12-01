@@ -100,7 +100,9 @@ describe('groups', () => {
   })
 
   it('quotes credit groups per credit and others by ratio', () => {
-    expect(ratioLabel('claude-kiro', 1.85)).toBe('$0.25 / credit')
+    expect(ratioLabel('claude-kiro', 1.5, 0.1)).toBe('$0.1 / credit')
+    // Without a price from /api/pricing the label stays empty, never stale.
+    expect(ratioLabel('claude-kiro', 1.5)).toBe('')
     expect(ratioLabel('gpt-pro', 0.5)).toBe('×0.5')
     expect(ratioLabel('gpt-pro', undefined)).toBe('')
   })

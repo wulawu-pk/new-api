@@ -48,7 +48,7 @@ export const GROUP_META: Record<string, GroupMeta> = {
   'claude-kiro': {
     nameKey: 'Claude kiro',
     noteKey:
-      'Billed per credit at $0.25; credits are not proportional to tokens. Works with any client.',
+      'Billed per credit, not per token; credits are not proportional to tokens. Works with any client.',
   },
   'claude-ccmax': {
     nameKey: 'Claude ccmax',
@@ -124,9 +124,13 @@ export function groupNote(
 export function ratioLabel(
   key: string,
   ratio: number | undefined,
-  creditUnitPrice = 0.25
+  /** Per-credit price from /api/pricing; never a hard-coded constant. */
+  creditUnitPrice?: number
 ): string {
-  if (CREDIT_GROUPS.has(key)) return `$${creditUnitPrice} / credit`
+  if (CREDIT_GROUPS.has(key)) {
+    // No price known: stay silent rather than quote a stale constant.
+    return creditUnitPrice == null ? '' : `$${creditUnitPrice} / credit`
+  }
   if (ratio == null || !Number.isFinite(ratio)) return ''
   return `×${Number(ratio.toFixed(4))}`
 }
