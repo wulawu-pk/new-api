@@ -172,11 +172,13 @@ func TestGeminiChatStreamHandlerClaudeFinalUsage(t *testing.T) {
 	require.Equal(t, 4000, usage.BillingUsage.GeminiUsageMetadata.PromptTokenCount)
 
 	c, recorder = nativeTestContext(t, "/v1/messages")
+	c.Set(common.RequestIdKey, "id-test")
 	usage, newAPIError = GeminiChatHandler(c, info, &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(last))})
 	require.Nil(t, newAPIError)
 	require.NotNil(t, usage.BillingUsage)
 	var message dto.ClaudeResponse
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &message))
+	require.Equal(t, "msg_id-test", message.Id)
 	require.NotNil(t, message.Usage)
 	require.Equal(t, 4000, message.Usage.InputTokens)
 	require.Equal(t, 12, message.Usage.OutputTokens)

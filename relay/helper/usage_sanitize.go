@@ -284,6 +284,7 @@ func SanitizeClaudeUsageAt(payload []byte, path string, delta bool, drop func(st
 // ClaudeUsageForClient applies the appropriate public usage schema after
 // settlement data has been captured. It never mutates the original DTO.
 func ClaudeUsageForClient(c *gin.Context, payload []byte) []byte {
+	payload = NormalizeClaudeMessageID(payload)
 	drop := relaycommon.GetClaudeSanitizeAudit(c).AddDroppedField
 	if gjson.GetBytes(payload, "type").String() == "message_start" {
 		return SanitizeClaudeUsageAt(payload, "message.usage", false, drop)

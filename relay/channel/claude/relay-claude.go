@@ -517,6 +517,7 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		// member that is not in the public Anthropic schema, must not reach the
 		// client.
 		responseData = ProjectClaudeMessageFor(data, claudeProjectOptionsFor(c), relaycommon.GetClaudeSanitizeAudit(c))
+		responseData = helper.NormalizeClaudeMessageID(responseData)
 	case types.RelayFormatGemini:
 		{
 			convertResult, convertErr := service.ConvertResponse(c, info, types.RelayFormatGemini, &claudeResponse)

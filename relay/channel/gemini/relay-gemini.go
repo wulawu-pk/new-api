@@ -564,7 +564,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
-		responseBody = claudeRespStr
+		responseBody = helper.NormalizeClaudeMessageID(claudeRespStr)
 	case types.RelayFormatGemini:
 		responseBody = sanitizeNativeGeminiBody(responseBody)
 	}

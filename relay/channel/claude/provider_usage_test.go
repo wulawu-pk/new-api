@@ -43,7 +43,7 @@ func newKiroRelayInfo(format types.RelayFormat) *relaycommon.RelayInfo {
 func TestHandleClaudeResponseDataCapturesKiroCredits(t *testing.T) {
 	c, w := newKiroTestContext(t)
 	info := newKiroRelayInfo(types.RelayFormatClaude)
-	body := `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-5",` +
+	body := `{"id":"resp_1","type":"message","role":"assistant","model":"claude-sonnet-5-5",` +
 		`"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn",` +
 		`"usage":{"input_tokens":709,"output_tokens":236},` +
 		`"provider_usage":{"provider":"kiro","credits":0.0382,"context_usage_percentage":1.25}}`

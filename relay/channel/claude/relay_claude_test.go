@@ -588,7 +588,7 @@ func TestClaudeHandlerProjectsUnclassifiedErrorMember(t *testing.T) {
 		require.Nil(t, HandleClaudeResponseData(c, info, state, &http.Response{StatusCode: 200, Header: make(http.Header)}, []byte(raw)))
 		assert.NotContains(t, w.Body.String(), "provider_usage")
 		assert.NotContains(t, w.Body.String(), "claude_cache_creation_")
-		assert.Equal(t, "fixture-id", gjson.Get(w.Body.String(), "id").String())
+		assert.Equal(t, "msg_fixture-id", gjson.Get(w.Body.String(), "id").String())
 		require.NotNil(t, state.Usage.BillingUsage)
 		assert.Equal(t, 11, state.Usage.ClaudeCacheCreation5mTokens)
 		assert.Equal(t, 13, state.Usage.ClaudeCacheCreation1hTokens)
