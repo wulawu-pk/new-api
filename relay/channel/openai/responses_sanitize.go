@@ -382,6 +382,10 @@ func sanitizeResponseRoot(payload []byte, kind string, echo *ResponsesEchoFields
 	}
 	schema := responseSchemas[kind]
 	if kind == "event" {
+		if obj.Get("item_id").Str == "SSE-Keep-Alive" {
+			audit.AddDroppedFrame("SSE-Keep-Alive")
+			return nil
+		}
 		name := obj.Get("type").String()
 		if !allowedEvents[name] {
 			if name == "codex.response.metadata" && echo != nil && echo.codexTurnState {
