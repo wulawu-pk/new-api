@@ -22,6 +22,7 @@ func TestCompatibleChatUsage(t *testing.T) {
 		{`  { "usage" : {` + counts + private + `} } `, `  { "usage" : {` + counts + `} } `},
 		{`{"usage":{` + deepSeek + `,"cost":2}}`, `{"usage":{` + deepSeek + `}}`},
 		{`{"usage":{"total_tokens":9007199254740993,"prompt_tokens_details":{"audio_tokens":1e2,"x":0}}}`, `{"usage":{"total_tokens":9007199254740993,"prompt_tokens_details":{"audio_tokens":1e2}}}`},
+		{`{"usage":{"prompt_tokens_details":{"cached_tokens":3,"cache_write_tokens":4,"cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":3},"cache_creation_input_tokens":4,"cached_creation_tokens":4},"prompt_cache_hit_tokens":3,"prompt_cache_miss_tokens":4}}`, `{"usage":{"prompt_tokens_details":{"cached_tokens":3},"prompt_cache_hit_tokens":3,"prompt_cache_miss_tokens":4}}`},
 		{`{"usage":null,"us\u0061ge":{"private":3}}`, `{"usage":null,"us\u0061ge":{}}`},
 	} {
 		require.Equal(t, tc.want, string(SanitizeCompatibleChatUsage([]byte(tc.in), nil)))
@@ -46,7 +47,8 @@ func TestWireUsageSchema(t *testing.T) {
 		name, raw, want string
 		clean           func([]byte) []byte
 	}{
-		{"nested chat", `{"id":"p","usage":{"total_tokens":9007199254740993,"cost":3,"prompt_tokens_details":{"cached_tokens":-1,"cache_write_tokens":1,"cache_creation_input_tokens":2,"cached_creation_tokens":3,"cached_tokens_details":{"audio_tokens":1e2,"private":1}},"completion_tokens_details":{"rejected_prediction_tokens":0,"private":3}},"usage":{"cost":4}}`, `{"id":"p","usage":{"total_tokens":9007199254740993,"prompt_tokens_details":{"cached_tokens":-1,"cache_write_tokens":1,"cache_creation_input_tokens":2,"cached_creation_tokens":3,"cached_tokens_details":{"audio_tokens":1e2}},"completion_tokens_details":{"rejected_prediction_tokens":0}}}`, SanitizeChatUsageBytes},
+		{"nested chat", `{"id":"p","usage":{"total_tokens":9007199254740993,"cost":3,"prompt_tokens_details":{"cached_tokens":-1,"cache_write_tokens":1,"cache_creation_input_tokens":2,"cached_creation_tokens":3,"cache_write_tokens_details":{"ttl_30m_tokens":4,"ttl_12h_tokens":5},"cached_tokens_details":{"audio_tokens":1e2,"private":1}},"completion_tokens_details":{"rejected_prediction_tokens":0,"private":3}},"usage":{"cost":4}}`, `{"id":"p","usage":{"total_tokens":9007199254740993,"prompt_tokens_details":{"cached_tokens":-1,"cached_tokens_details":{"audio_tokens":1e2}},"completion_tokens_details":{"rejected_prediction_tokens":0}}}`, SanitizeChatUsageBytes},
+		{"nested responses", `{"input_tokens":7,"output_tokens":2,"total_tokens":9,"input_tokens_details":{"cached_tokens":3,"cache_write_tokens":4,"cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":3},"cache_creation_input_tokens":4,"cached_creation_tokens":4},"output_tokens_details":{"reasoning_tokens":1}}`, `{"input_tokens":7,"output_tokens":2,"total_tokens":9,"input_tokens_details":{"cached_tokens":3},"output_tokens_details":{"reasoning_tokens":1}}`, SanitizeResponsesUsageObject},
 		{"surrounding bytes", `  { "id": 1, "response" : { "usage": {"total_tokens":1e2,"private":4}, "id":"r" } } `, `  {"id":1,"response":{"usage":{"total_tokens":1e2},"id":"r"}} `, func(p []byte) []byte { return SanitizeResponsesUsageAt(p, "response.usage") }},
 		{"duplicate count", `{"input_tokens":-1,"input_tokens":3,"input_tokens_details":{},"cost":2}`, `{"input_tokens":-1,"input_tokens_details":{}}`, SanitizeResponsesUsageObject},
 		{"null then duplicate", `{"usage":null,"usage":{"billing_usage":{"claude_usage":1}}}`, `{"usage":null}`, SanitizeChatUsageBytes},

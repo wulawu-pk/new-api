@@ -349,7 +349,9 @@ func TestClaudeWireUsageKeepsBillingFacts(t *testing.T) {
 				require.False(t, u.Get("input_tokens").Exists())
 			}
 			require.Equal(t, "3", u.Get(prefix+".cached_tokens").Raw)
-			require.Equal(t, "7", u.Get(prefix+".cached_creation_tokens").Raw)
+			for _, key := range []string{"cache_write_tokens", "cache_write_tokens_details", "cache_creation_input_tokens", "cached_creation_tokens"} {
+				require.False(t, u.Get(prefix+"."+key).Exists(), key)
+			}
 			require.NotNil(t, state.Usage.BillingUsage)
 			require.Equal(t, 4, state.Usage.ClaudeCacheCreation5mTokens)
 			require.Equal(t, 3, state.Usage.ClaudeCacheCreation1hTokens)

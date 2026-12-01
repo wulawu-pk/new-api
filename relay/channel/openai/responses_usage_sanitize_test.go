@@ -113,10 +113,10 @@ const upstreamAttributionUsage = `{"input_tokens":5373,` +
 	`"attribution":{"items":{"msg_upstreamprivate":{"input_tokens":5363,"cached_tokens":5248,"cache_write_tokens":0,"output_tokens":0,"content":[{"type":"text","text":"hi"}]},` +
 	`"rs_upstreamprivate":{"input_tokens":10,"output_tokens":0}}}}`
 
-// publicAttributionUsage is the same usage rebuilt from the allow-list: the
-// same numbers, no attribution.
+// publicAttributionUsage keeps the public token counts after removing
+// attribution and upstream cache-write metadata.
 const publicAttributionUsage = `{"input_tokens":5373,` +
-	`"input_tokens_details":{"cached_tokens":5248,"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_30m_tokens":0,"ttl_12h_tokens":0}},` +
+	`"input_tokens_details":{"cached_tokens":5248},` +
 	`"output_tokens":5,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":5378}`
 
 func TestSanitizeResponsesUsageKeepsPublicSchema(t *testing.T) {
@@ -162,7 +162,7 @@ func TestSanitizeResponsesUsageKeepsPublicSchema(t *testing.T) {
 				`"input_tokens_details":{"cached_tokens":3,"cache_creation_input_tokens":4,"cached_creation_tokens":4,` +
 				`"text_tokens":5,"audio_tokens":0,"cached_tokens_details":{"text_tokens":3}},` +
 				`"output_tokens_details":{"reasoning_tokens":1,"text_tokens":1,"audio_tokens":0}}}`,
-			wantUsage: `{"input_tokens":7,"input_tokens_details":{"cached_tokens":3,"cache_creation_input_tokens":4,"cached_creation_tokens":4},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":9}`,
+			wantUsage: `{"input_tokens":7,"input_tokens_details":{"cached_tokens":3},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":9}`,
 			preserved: []string{"id"},
 		},
 		{

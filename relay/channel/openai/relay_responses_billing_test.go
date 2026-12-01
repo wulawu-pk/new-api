@@ -489,7 +489,8 @@ func TestOaiResponsesHandlersKeepCacheWriteTTLSplit(t *testing.T) {
 		{"compaction", "application/json", `{"id":"cmp_1","object":"response.compaction","output":[],` + usage + `}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 			info := &relaycommon.RelayInfo{
 				RelayFormat:     types.RelayFormatOpenAIResponses,
@@ -519,6 +520,10 @@ func TestOaiResponsesHandlersKeepCacheWriteTTLSplit(t *testing.T) {
 			assert.Equal(t, 4000, usage.PromptTokensDetails.CachedTokens)
 			assert.Equal(t, 7000, usage.PromptTokensDetails.CacheCreationTokensTotal())
 			assert.Equal(t, 4000, usage.PromptTokensDetails.CacheWrite12hTokens())
+			assert.Contains(t, w.Body.String(), `"cached_tokens":4000`)
+			for _, key := range []string{"cache_write_tokens", "cache_write_tokens_details", "cache_creation_input_tokens", "cached_creation_tokens"} {
+				assert.NotContains(t, w.Body.String(), `"`+key+`"`)
+			}
 		})
 	}
 }

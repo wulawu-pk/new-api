@@ -14,15 +14,14 @@ import (
 // and a non-empty child a detail object.
 type usageSchema map[string]usageSchema
 
-var writeDurations = usageSchema{"ttl_30m_tokens": nil, "ttl_12h_tokens": nil}
 var responsesUsage = usageSchema{
 	"input_tokens": nil, "output_tokens": nil, "total_tokens": nil,
-	"input_tokens_details":  {"cached_tokens": nil, "cache_write_tokens": nil, "cache_creation_input_tokens": nil, "cached_creation_tokens": nil, "cache_write_tokens_details": writeDurations},
+	"input_tokens_details":  {"cached_tokens": nil},
 	"output_tokens_details": {"reasoning_tokens": nil},
 }
 var chatUsage = usageSchema{
 	"prompt_tokens": nil, "completion_tokens": nil, "total_tokens": nil,
-	"prompt_tokens_details":     {"cached_tokens": nil, "text_tokens": nil, "audio_tokens": nil, "image_tokens": nil, "cache_write_tokens": nil, "cache_creation_input_tokens": nil, "cached_creation_tokens": nil, "cache_write_tokens_details": writeDurations, "cached_tokens_details": {"text_tokens": nil, "audio_tokens": nil, "image_tokens": nil}},
+	"prompt_tokens_details":     {"cached_tokens": nil, "text_tokens": nil, "audio_tokens": nil, "image_tokens": nil, "cached_tokens_details": {"text_tokens": nil, "audio_tokens": nil, "image_tokens": nil}},
 	"completion_tokens_details": {"text_tokens": nil, "audio_tokens": nil, "image_tokens": nil, "reasoning_tokens": nil, "accepted_prediction_tokens": nil, "rejected_prediction_tokens": nil},
 }
 
