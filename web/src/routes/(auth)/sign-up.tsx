@@ -32,6 +32,7 @@ import { useAuthStore } from '@/stores/auth-store'
 // peroai v3: `plan`, `model` and `client` carry the configuration picked on
 // the landing page; a key in that group is created after sign-in.
 const searchSchema = z.object({
+  aff: z.string().min(1).max(32).optional().catch(undefined),
   redirect: z.string().optional(),
   plan: z.string().optional().catch(undefined),
   model: z.string().optional().catch(undefined),
