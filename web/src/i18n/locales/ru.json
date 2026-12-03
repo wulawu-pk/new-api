@@ -7630,6 +7630,8 @@
     "Claude ccmax": "Claude ccmax",
     "Only accepts requests sent by Claude Code; other clients get 502.": "Only accepts requests sent by Claude Code; other clients get 502.",
     "Gemini Ultra": "Gemini Ultra",
+    "Gemini Cache": "Gemini Cache",
+    "High cache hit rate; Antigravity reverse proxy.": "Высокая доля попаданий в кэш; обратный прокси Antigravity.",
     "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.": "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.",
     "Grok Ultra": "Grok Ultra",
     "Context over 200K is billed at the long-context price.": "Context over 200K is billed at the long-context price.",
