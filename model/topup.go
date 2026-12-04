@@ -205,6 +205,13 @@ func GetTopUpByTradeNo(tradeNo string) *TopUp {
 	return topUp
 }
 
+func ExpireStaleEpayTopUps(cutoff int64) (int64, error) {
+	result := DB.Model(&TopUp{}).
+		Where("payment_provider = ? AND status = ? AND create_time > 0 AND create_time < ?", PaymentProviderEpay, common.TopUpStatusPending, cutoff).
+		Update("status", common.TopUpStatusExpired)
+	return result.RowsAffected, result.Error
+}
+
 func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, targetStatus string) error {
 	if tradeNo == "" {
 		return errors.New("payment order number not provided")
@@ -263,7 +270,7 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callbackMoney stri
 			alreadyDone = true
 			return nil
 		}
-		if topUp.Status != common.TopUpStatusPending {
+		if topUp.Status != common.TopUpStatusPending && topUp.Status != common.TopUpStatusExpired {
 			return ErrTopUpStatusInvalid
 		}
 		if expected, ok := topUp.epayMoneyMatches(callbackMoney); !ok {
@@ -541,7 +548,8 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			return nil
 		}
 
-		if topUp.Status != common.TopUpStatusPending {
+		expiredEpay := topUp.PaymentProvider == PaymentProviderEpay && topUp.Status == common.TopUpStatusExpired
+		if topUp.Status != common.TopUpStatusPending && !expiredEpay {
 			return common.NewMessage("Order is not pending payment and cannot be completed")
 		}
 
