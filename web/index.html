@@ -18,9 +18,12 @@
 
     <meta name="theme-color" content="#121417" />
     <!-- Tab icon, home-screen icon and web app manifest from the logo kit,
-         the same icon as the landing page and docs (the svg follows the OS
-         light/dark scheme). rsbuild links /favicon.ico from public/, which is
-         the same kit's favicon.ico. -->
+         the same links in the same order as the landing page and docs:
+         Chrome uses the last icon link, so the svg (bare P that follows the
+         OS light/dark scheme) must come after the ico (dark square, for
+         browsers without svg icons). public/ has no favicon.* on purpose:
+         rsbuild would append its own link after these and win. -->
+    <link rel="icon" href="/brand/icons/favicon.ico" sizes="48x48" />
     <link rel="icon" href="/brand/icons/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/brand/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/brand/icons/manifest.json" />

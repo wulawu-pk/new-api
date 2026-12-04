@@ -64,8 +64,8 @@ export default defineConfig(({ envMode }) => {
     },
     html: {
       template: './index.html',
-      // peroai fork: the tab icon is the logo kit's (public/favicon.ico is
-      // picked up automatically; the svg link is in index.html).
+      // peroai fork: tab icon links are in index.html; keep public/ free of
+      // favicon.* or rsbuild appends its own link after them.
     },
     server: {
       host: '0.0.0.0',
