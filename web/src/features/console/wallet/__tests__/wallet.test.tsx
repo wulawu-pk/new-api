@@ -242,6 +242,31 @@ describe('console wallet page', () => {
     expect(await screen.findByText('$200.00')).toBeInTheDocument()
   })
 
+  it('shows an unpaid order the server expired as expired, with nothing credited', async () => {
+    vi.mocked(walletApi.getUserBillingHistory).mockResolvedValue({
+      success: true,
+      data: {
+        items: [
+          { ...ORDER, id: 4, status: 'expired', credit_quota: 0, money: 1 },
+          { ...ORDER, id: 5, status: 'pending', credit_quota: 0, money: 2 },
+        ],
+        total: 2,
+      },
+    } as never)
+    vi.mocked(logsApi.getUserLogs).mockResolvedValue({
+      success: true,
+      data: { items: [], total: 0, page: 1, page_size: 20 },
+    })
+    renderConsole(<ConsoleWallet />)
+
+    const expired = (await screen.findByText('1 USDT')).closest('tr')!
+    expect(within(expired).getByText(/Expired/)).toBeInTheDocument()
+    expect(within(expired).queryByText(/Awaiting payment/)).toBeNull()
+    expect(within(expired).getByText('—')).toBeInTheDocument()
+    const pending = screen.getByText('2 USDT').closest('tr')!
+    expect(within(pending).getByText(/Awaiting payment/)).toBeInTheDocument()
+  })
+
   it('names the failed endpoint when the history cannot load', async () => {
     vi.mocked(walletApi.getUserBillingHistory).mockResolvedValue({
       success: false,
