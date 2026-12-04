@@ -64,8 +64,8 @@ export default defineConfig(({ envMode }) => {
     },
     html: {
       template: './index.html',
-      // peroai fork: brand favicon (upstream favicon.ico is kept in public/).
-      favicon: './public/peroai-logo.svg',
+      // peroai fork: the tab icon is the logo kit's (public/favicon.ico is
+      // picked up automatically; the svg link is in index.html).
     },
     server: {
       host: '0.0.0.0',
