@@ -141,6 +141,24 @@ describe('log filters', () => {
     expect(query.model_name).toBeUndefined()
   })
 
+  it('asks for top-up logs without the group or model filters', () => {
+    const query = buildLogQuery(
+      {
+        range: 'today',
+        kind: 'topup',
+        group: 'gpt-pro',
+        model: 'astra',
+        page: 1,
+        scope: 'all',
+        username: '',
+      },
+      now
+    )
+    expect(query.type).toBe(1)
+    expect(query.group).toBeUndefined()
+    expect(query.model_name).toBeUndefined()
+  })
+
   it('turns search text into a contains-match pattern and waits for two characters', () => {
     expect(containsFilter(' sonnet ')).toBe('%sonnet%')
     expect(containsFilter('a')).toBeUndefined()
@@ -621,6 +639,95 @@ describe('console logs page for admins', () => {
     expect(
       within(detail).getByText('claude-cli/2.1.98 (external, cli)')
     ).toBeInTheDocument()
+  })
+
+  it('an admin lists every user’s top-ups with source, credit and payment', async () => {
+    vi.mocked(logsApi.getAllLogs).mockResolvedValue(
+      PAGE(
+        [
+          log({
+            id: 11,
+            type: 1,
+            username: 'boblax',
+            model_name: '',
+            group: '',
+            other: JSON.stringify({
+              content_parts: [
+                {
+                  key: 'Topped up {{quota}} with a redemption code, code ID {{id}}',
+                  params: { id: 23, quota: '＄50.000000' },
+                },
+              ],
+            }),
+          }),
+          log({
+            id: 12,
+            type: 1,
+            username: 'alize',
+            model_name: '',
+            group: '',
+            other: JSON.stringify({
+              admin_info: { payment_method: 'usdt.bep20' },
+              content_parts: [
+                {
+                  key: 'Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}',
+                  params: { amount: '2.000000', quota: '＄13.320000' },
+                },
+              ],
+            }),
+          }),
+        ],
+        2
+      )
+    )
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+    await screen.findByText('alize')
+
+    await user.click(screen.getByLabelText('Result'))
+    await user.click(screen.getByRole('option', { name: 'Top-ups' }))
+    expect(
+      await screen.findByRole('columnheader', { name: 'Credited' })
+    ).toBeInTheDocument()
+
+    await waitFor(() =>
+      expect(logsApi.getAllLogs).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 1, group: undefined })
+      )
+    )
+    const code = (await screen.findByText('boblax')).closest(
+      'tr'
+    ) as HTMLElement
+    expect(within(code).getByText('Redemption Code')).toBeInTheDocument()
+    expect(within(code).getByText('$50.00')).toBeInTheDocument()
+    const order = screen.getByText('alize').closest('tr') as HTMLElement
+    expect(within(order).getByText('Online top-up')).toBeInTheDocument()
+    expect(within(order).getByText('$13.32')).toBeInTheDocument()
+    expect(within(order).getByText('2 USDT')).toBeInTheDocument()
+    expect(within(order).getByText('USDT · BEP20')).toBeInTheDocument()
+    expect(
+      screen.getByRole('columnheader', { name: 'Credited' })
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Group')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Search model')).not.toBeInTheDocument()
+  })
+
+  it('a non-admin has no top-up option', async () => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 2, username: 'demo', role: 1 } as never)
+    vi.mocked(logsApi.getUserLogs).mockResolvedValue(PAGE([log({})], 1))
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+
+    await screen.findByText('gpt-6-astra')
+    await user.click(screen.getByLabelText('Result'))
+    expect(
+      screen.getByRole('option', { name: 'Failed requests' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('option', { name: 'Top-ups' })
+    ).not.toBeInTheDocument()
   })
 
   it('a non-admin has no user switch and reads only their own logs', async () => {

@@ -75,6 +75,7 @@ import {
 } from './lib/filters'
 import { LIVE_INTERVAL_MS, readLivePref, writeLivePref } from './lib/live'
 import { compactTokens, toConsoleLogRow } from './lib/log-row'
+import { TOPUP_SOURCE_LABEL, toConsoleTopupRow } from './lib/topup-row'
 
 /** The filter row's dropdowns: as wide as their text, a little shorter. */
 const FILTER_SELECT = 'w-auto min-w-[130px] py-2 text-[13.5px]'
@@ -100,11 +101,14 @@ export function ConsoleLogs() {
   const username = useDebounce(filters.username, 300)
   const effective = { ...filters, model, username }
   const allUsers = isAllUsers(effective, isAdmin)
+  // Top-ups are an admin-only view: one row per balance added, no tokens.
+  const topup = isAdmin && filters.kind === 'topup'
   const logApi = allUsers ? '/api/log/' : '/api/log/self'
-  const cols = allUsers ? 11 : 10
-  const narrowed = Boolean(
-    filters.group || filters.model || (allUsers && filters.username)
-  )
+  let cols = allUsers ? 11 : 10
+  if (topup) cols = allUsers ? 7 : 6
+  const narrowed = topup
+    ? Boolean(allUsers && filters.username)
+    : Boolean(filters.group || filters.model || (allUsers && filters.username))
   // Polling only on page 1: on later pages new rows would shift what the
   // user is reading. React Query skips intervals while the tab is hidden.
   const polling = live && filters.page === 1 ? LIVE_INTERVAL_MS : false
@@ -143,9 +147,17 @@ export function ConsoleLogs() {
   })
 
   const rows = useMemo(
-    () => (logs.data?.items ?? []).map(toConsoleLogRow),
-    [logs.data]
+    () => (topup ? [] : (logs.data?.items ?? []).map(toConsoleLogRow)),
+    [logs.data, topup]
   )
+  const topupRows = useMemo(
+    () =>
+      topup
+        ? (logs.data?.items ?? []).map((item) => toConsoleTopupRow(item, t))
+        : [],
+    [logs.data, topup, t]
+  )
+  const shownCount = topup ? topupRows.length : rows.length
   const total = logs.data?.total ?? 0
   const pages = pageCount(total)
 
@@ -184,7 +196,7 @@ export function ConsoleLogs() {
   const toggleRow = (id: number) =>
     setOpenId((current) => (current === id ? null : id))
 
-  const showState = !logs.isPending && (logs.isError || rows.length === 0)
+  const showState = !logs.isPending && (logs.isError || shownCount === 0)
 
   return (
     <>
@@ -192,7 +204,13 @@ export function ConsoleLogs() {
         title={t('Usage logs')}
         description={
           <>
-            {t('One row per request. Click a row for the billing breakdown.')}
+            {topup
+              ? t(
+                  'One row per top-up: redemption codes, online orders and admin balance changes.'
+                )
+              : t(
+                  'One row per request. Click a row for the billing breakdown.'
+                )}
             {isAdmin && (
               <>
                 {' '}
@@ -263,33 +281,38 @@ export function ConsoleLogs() {
           options={[
             { value: 'ok', label: t('Successful requests') },
             { value: 'failed', label: t('Failed requests') },
+            ...(isAdmin ? [{ value: 'topup', label: t('Top-ups') }] : []),
           ]}
           onValueChange={(value) => update({ kind: value as LogKind })}
           className={FILTER_SELECT}
         />
-        <TermSelect
-          aria-label={t('Group')}
-          value={filters.group}
-          options={[
-            { value: '', label: t('All groups') },
-            ...(groups.data ?? []).map((group) => ({
-              value: group.key,
-              label: groupName(group.key, t, group.desc),
-            })),
-          ]}
-          onValueChange={(value) => update({ group: value })}
-          className={cn(FILTER_SELECT, 'min-w-[150px]')}
-        />
-        <Input
-          aria-label={t('Search model')}
-          placeholder={t('Search model')}
-          value={filters.model}
-          onChange={(event) => update({ model: event.target.value })}
-          className={cn(
-            TERM_INPUT,
-            'w-auto min-w-[150px] py-2 font-mono text-[13.5px] max-[480px]:flex-1'
-          )}
-        />
+        {!topup && (
+          <>
+            <TermSelect
+              aria-label={t('Group')}
+              value={filters.group}
+              options={[
+                { value: '', label: t('All groups') },
+                ...(groups.data ?? []).map((group) => ({
+                  value: group.key,
+                  label: groupName(group.key, t, group.desc),
+                })),
+              ]}
+              onValueChange={(value) => update({ group: value })}
+              className={cn(FILTER_SELECT, 'min-w-[150px]')}
+            />
+            <Input
+              aria-label={t('Search model')}
+              placeholder={t('Search model')}
+              value={filters.model}
+              onChange={(event) => update({ model: event.target.value })}
+              className={cn(
+                TERM_INPUT,
+                'w-auto min-w-[150px] py-2 font-mono text-[13.5px] max-[480px]:flex-1'
+              )}
+            />
+          </>
+        )}
         <span className='text-t-dim ml-auto text-[13px] max-[480px]:ml-0 max-[480px]:w-full'>
           {rangeLabel[filters.range]}{' '}
           {logs.data ? (
@@ -299,7 +322,7 @@ export function ConsoleLogs() {
           ) : (
             <SkeletonText />
           )}{' '}
-          {t('requests')}
+          {topup ? t('top-ups') : t('requests')}
           {filters.kind === 'ok' && (
             <>
               {t(', spent')}{' '}
@@ -323,133 +346,191 @@ export function ConsoleLogs() {
         </span>
       </div>
 
-      <Pane hero title={<b>{t('Requests')}</b>}>
+      <Pane hero title={<b>{topup ? t('Top-ups') : t('Requests')}</b>}>
         <div className='overflow-x-auto px-1 pt-2 pb-1'>
-          <ConsoleTable minWidth={960} stateMode={showState}>
-            <ConsoleTableHeader>
-              <ConsoleTableRow className='hover:bg-transparent'>
-                <ConsoleTh>{t('Time')}</ConsoleTh>
-                {allUsers && <ConsoleTh>{t('User')}</ConsoleTh>}
-                <ConsoleTh>Key</ConsoleTh>
-                <ConsoleTh>{t('Model')}</ConsoleTh>
-                <ConsoleTh>{t('Group')}</ConsoleTh>
-                <ConsoleTh kind='num'>{t('Input')}</ConsoleTh>
-                <ConsoleTh kind='num'>{t('Output')}</ConsoleTh>
-                <ConsoleTh>{t('Cache hit')}</ConsoleTh>
-                <ConsoleTh>{t('Mode')}</ConsoleTh>
-                <ConsoleTh kind='num'>{t('Time taken')}</ConsoleTh>
-                <ConsoleTh kind='num'>{t('Charge')}</ConsoleTh>
-              </ConsoleTableRow>
-            </ConsoleTableHeader>
-            <ConsoleTableBody>
-              {logs.isPending && <TableSkeletonRows cols={cols} />}
-              {logs.isError && (
-                <TableMessageRow cols={cols}>
-                  <LoadErrorText
-                    api={logApi}
-                    reason={errorReason(logs.error)}
-                    onRetry={() => void logs.refetch()}
-                  />
-                </TableMessageRow>
-              )}
-              {logs.data && rows.length === 0 && (
-                <TableMessageRow cols={cols}>
-                  {narrowed
-                    ? t(
-                        'No requests match. Try another group or clear the search.'
-                      )
-                    : t('No requests in this period yet.')}
-                  {!narrowed && !allUsers && (
-                    <div className='mt-3'>
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        className={TERM_BUTTON}
-                        render={<a href='/' />}
-                      >
-                        {t('See configuration')}
-                      </Button>
-                    </div>
-                  )}
-                </TableMessageRow>
-              )}
-              {rows.map((row) => {
-                const open = openId === row.id
-                return (
-                  <Fragment key={row.id}>
-                    <ConsoleTableRow
-                      tabIndex={0}
-                      aria-expanded={open}
-                      data-state={open ? 'selected' : undefined}
-                      className='data-[state=selected]:bg-t-bg3 cursor-pointer'
-                      onClick={() => toggleRow(row.id)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
-                          toggleRow(row.id)
-                        }
-                      }}
-                    >
-                      <ConsoleTd kind='mono'>
-                        {dayjs
-                          .unix(row.createdAt)
-                          .format(
-                            filters.range === 'today'
-                              ? 'HH:mm:ss'
-                              : 'MM-DD HH:mm'
-                          )}
-                      </ConsoleTd>
-                      {allUsers && (
-                        <ConsoleTd
-                          kind='mono'
-                          className='max-w-[140px] truncate'
-                        >
-                          {row.username || '—'}
-                        </ConsoleTd>
-                      )}
-                      <ConsoleTd className='max-w-[160px] truncate'>
-                        {row.tokenName || '—'}
-                      </ConsoleTd>
-                      <ConsoleTd kind='mono'>{row.model || '—'}</ConsoleTd>
-                      <ConsoleTd>{groupName(row.group, t) || '—'}</ConsoleTd>
-                      <ConsoleTd kind='num'>
-                        {compactTokens(row.input)}
-                      </ConsoleTd>
-                      <ConsoleTd kind='num'>
-                        {compactTokens(row.output)}
-                      </ConsoleTd>
-                      <ConsoleTd>
-                        {row.isError ? (
-                          <span className='text-t-warn text-[12.5px]'>
-                            ! {t('Failed')}
-                          </span>
-                        ) : (
-                          <CacheHitCell rate={row.cacheHit} />
+          {topup ? (
+            <ConsoleTable minWidth={880} stateMode={showState}>
+              <ConsoleTableHeader>
+                <ConsoleTableRow className='hover:bg-transparent'>
+                  <ConsoleTh>{t('Time')}</ConsoleTh>
+                  {allUsers && <ConsoleTh>{t('User')}</ConsoleTh>}
+                  <ConsoleTh>{t('Source')}</ConsoleTh>
+                  <ConsoleTh kind='num'>{t('Credited')}</ConsoleTh>
+                  <ConsoleTh kind='num'>{t('Paid')}</ConsoleTh>
+                  <ConsoleTh>{t('Payment method')}</ConsoleTh>
+                  <ConsoleTh>{t('Details')}</ConsoleTh>
+                </ConsoleTableRow>
+              </ConsoleTableHeader>
+              <ConsoleTableBody>
+                {logs.isPending && <TableSkeletonRows cols={cols} />}
+                {logs.isError && (
+                  <TableMessageRow cols={cols}>
+                    <LoadErrorText
+                      api={logApi}
+                      reason={errorReason(logs.error)}
+                      onRetry={() => void logs.refetch()}
+                    />
+                  </TableMessageRow>
+                )}
+                {logs.data && topupRows.length === 0 && (
+                  <TableMessageRow cols={cols}>
+                    {narrowed
+                      ? t('No top-ups match. Try clearing the username.')
+                      : t('No top-ups in this period.')}
+                  </TableMessageRow>
+                )}
+                {topupRows.map((row) => (
+                  <ConsoleTableRow key={row.id}>
+                    <ConsoleTd kind='mono'>
+                      {dayjs
+                        .unix(row.createdAt)
+                        .format(
+                          filters.range === 'today' ? 'HH:mm:ss' : 'MM-DD HH:mm'
                         )}
+                    </ConsoleTd>
+                    {allUsers && (
+                      <ConsoleTd kind='mono' className='max-w-[140px] truncate'>
+                        {row.username || '—'}
                       </ConsoleTd>
-                      <ConsoleTd>
-                        <StreamCell streamed={row.isStream} />
-                      </ConsoleTd>
-                      <ConsoleTd kind='num'>{row.useTime}s</ConsoleTd>
-                      <ConsoleTd kind='num'>
-                        {formatLogQuota(row.quota)}
-                      </ConsoleTd>
-                    </ConsoleTableRow>
-                    {open && (
-                      <tr className='bg-t-bg3'>
-                        <td
-                          colSpan={cols}
-                          className='px-3.5 pt-1 pb-[18px] whitespace-normal'
-                        >
-                          <LogDetail row={row} showChannel={allUsers} />
-                        </td>
-                      </tr>
                     )}
-                  </Fragment>
-                )
-              })}
-            </ConsoleTableBody>
-          </ConsoleTable>
+                    <ConsoleTd>{t(TOPUP_SOURCE_LABEL[row.source])}</ConsoleTd>
+                    <ConsoleTd kind='num'>{row.credited || '—'}</ConsoleTd>
+                    <ConsoleTd kind='num'>{row.paid || '—'}</ConsoleTd>
+                    <ConsoleTd kind='mono'>{row.method || '—'}</ConsoleTd>
+                    <ConsoleTd className='text-t-fg2 max-w-[420px] truncate'>
+                      <span title={row.detail}>{row.detail}</span>
+                    </ConsoleTd>
+                  </ConsoleTableRow>
+                ))}
+              </ConsoleTableBody>
+            </ConsoleTable>
+          ) : (
+            <ConsoleTable minWidth={960} stateMode={showState}>
+              <ConsoleTableHeader>
+                <ConsoleTableRow className='hover:bg-transparent'>
+                  <ConsoleTh>{t('Time')}</ConsoleTh>
+                  {allUsers && <ConsoleTh>{t('User')}</ConsoleTh>}
+                  <ConsoleTh>Key</ConsoleTh>
+                  <ConsoleTh>{t('Model')}</ConsoleTh>
+                  <ConsoleTh>{t('Group')}</ConsoleTh>
+                  <ConsoleTh kind='num'>{t('Input')}</ConsoleTh>
+                  <ConsoleTh kind='num'>{t('Output')}</ConsoleTh>
+                  <ConsoleTh>{t('Cache hit')}</ConsoleTh>
+                  <ConsoleTh>{t('Mode')}</ConsoleTh>
+                  <ConsoleTh kind='num'>{t('Time taken')}</ConsoleTh>
+                  <ConsoleTh kind='num'>{t('Charge')}</ConsoleTh>
+                </ConsoleTableRow>
+              </ConsoleTableHeader>
+              <ConsoleTableBody>
+                {logs.isPending && <TableSkeletonRows cols={cols} />}
+                {logs.isError && (
+                  <TableMessageRow cols={cols}>
+                    <LoadErrorText
+                      api={logApi}
+                      reason={errorReason(logs.error)}
+                      onRetry={() => void logs.refetch()}
+                    />
+                  </TableMessageRow>
+                )}
+                {logs.data && rows.length === 0 && (
+                  <TableMessageRow cols={cols}>
+                    {narrowed
+                      ? t(
+                          'No requests match. Try another group or clear the search.'
+                        )
+                      : t('No requests in this period yet.')}
+                    {!narrowed && !allUsers && (
+                      <div className='mt-3'>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          className={TERM_BUTTON}
+                          render={<a href='/' />}
+                        >
+                          {t('See configuration')}
+                        </Button>
+                      </div>
+                    )}
+                  </TableMessageRow>
+                )}
+                {rows.map((row) => {
+                  const open = openId === row.id
+                  return (
+                    <Fragment key={row.id}>
+                      <ConsoleTableRow
+                        tabIndex={0}
+                        aria-expanded={open}
+                        data-state={open ? 'selected' : undefined}
+                        className='data-[state=selected]:bg-t-bg3 cursor-pointer'
+                        onClick={() => toggleRow(row.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            toggleRow(row.id)
+                          }
+                        }}
+                      >
+                        <ConsoleTd kind='mono'>
+                          {dayjs
+                            .unix(row.createdAt)
+                            .format(
+                              filters.range === 'today'
+                                ? 'HH:mm:ss'
+                                : 'MM-DD HH:mm'
+                            )}
+                        </ConsoleTd>
+                        {allUsers && (
+                          <ConsoleTd
+                            kind='mono'
+                            className='max-w-[140px] truncate'
+                          >
+                            {row.username || '—'}
+                          </ConsoleTd>
+                        )}
+                        <ConsoleTd className='max-w-[160px] truncate'>
+                          {row.tokenName || '—'}
+                        </ConsoleTd>
+                        <ConsoleTd kind='mono'>{row.model || '—'}</ConsoleTd>
+                        <ConsoleTd>{groupName(row.group, t) || '—'}</ConsoleTd>
+                        <ConsoleTd kind='num'>
+                          {compactTokens(row.input)}
+                        </ConsoleTd>
+                        <ConsoleTd kind='num'>
+                          {compactTokens(row.output)}
+                        </ConsoleTd>
+                        <ConsoleTd>
+                          {row.isError ? (
+                            <span className='text-t-warn text-[12.5px]'>
+                              ! {t('Failed')}
+                            </span>
+                          ) : (
+                            <CacheHitCell rate={row.cacheHit} />
+                          )}
+                        </ConsoleTd>
+                        <ConsoleTd>
+                          <StreamCell streamed={row.isStream} />
+                        </ConsoleTd>
+                        <ConsoleTd kind='num'>{row.useTime}s</ConsoleTd>
+                        <ConsoleTd kind='num'>
+                          {formatLogQuota(row.quota)}
+                        </ConsoleTd>
+                      </ConsoleTableRow>
+                      {open && (
+                        <tr className='bg-t-bg3'>
+                          <td
+                            colSpan={cols}
+                            className='px-3.5 pt-1 pb-[18px] whitespace-normal'
+                          >
+                            <LogDetail row={row} showChannel={allUsers} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  )
+                })}
+              </ConsoleTableBody>
+            </ConsoleTable>
+          )}
         </div>
         {logs.data && total > 0 && (
           // Sticks to the window bottom, just above the 36px status bar.
