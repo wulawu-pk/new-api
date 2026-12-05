@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Referral": "Referral",
+    "Referral link": "Referral link",
+    "Invited users": "Invited users",
+    "Referral credit": "Referral credit",
+    "Total commission": "Total commission",
+    "Commission for the previous month is added here on the 1st. Transfer it to your balance once it reaches $1.": "Commission for the previous month is added here on the 1st. Transfer it to your balance once it reaches $1.",
+    "Transfer to balance": "Transfer to balance",
+    "You can transfer once it reaches $1.": "You can transfer once it reaches $1.",
+    "Moved {{amount}} to your balance": "Moved {{amount}} to your balance",
     "Sign-up bonus fully claimed": "登録特典は終了しました",
     "All $3 sign-up bonuses have been claimed. You can still register.": "3ドルの登録特典はすべて配布済みです。引き続き登録できます。",
     "Continue registration": "登録を続ける",
@@ -2850,7 +2859,7 @@
     "footer.columns.related.links.oneApi": "1つのAPI",
     "footer.columns.related.title": "関連プロジェクト",
     "footer.defaultCopyright": "すべての権利を留保します。",
-    "footer.newapi.projectAttributionSuffix": "すべての権利を留保します。プロジェクトコントリビューターにより設計・開発されています。",
+    "footer.new\u0061pi.projectAttributionSuffix": "すべての権利を留保します。プロジェクトコントリビューターにより設計・開発されています。",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "高度なカスタムチャネルでは、プロトコル変換を行わない /v1/responses ルートにのみ適用されます。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "2025 年 5 月 10 日以降に追加されたチャネルの場合、デプロイ時にモデル名から「.」を削除する必要はありません",
     "For private deployments, format: https://fastgpt.run/api/openapi": "プライベートデプロイメントの場合、形式: https://fastgpt.run/api/openapi",

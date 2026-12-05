@@ -31,6 +31,7 @@ import type {
   TopupInfo,
   TopupRecord,
 } from '@/features/wallet/types'
+import { formatQuota } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { ConsoleWallet } from '..'
@@ -47,6 +48,7 @@ vi.mock('@/features/wallet/api', async (importOriginal) => ({
   getUserBillingHistory: vi.fn(),
   calculateAmount: vi.fn(),
   requestPayment: vi.fn(),
+  transferAffiliateQuota: vi.fn(),
 }))
 
 const REDEEM_LOG = {
@@ -279,6 +281,130 @@ describe('console wallet page', () => {
     renderConsole(<ConsoleWallet />)
 
     expect(await screen.findByText('/api/user/topup/self')).toBeInTheDocument()
+  })
+})
+
+describe('console wallet: referral pane', () => {
+  function withUser(fields: Record<string, unknown>) {
+    vi.mocked(profileApi.getUserProfile).mockResolvedValue({
+      success: true,
+      data: {
+        id: 2,
+        username: 'demo',
+        role: 1,
+        quota: 0,
+        used_quota: 0,
+        aff_code: 'Ab3d',
+        aff_count: 0,
+        aff_quota: 0,
+        aff_history_quota: 0,
+        ...fields,
+      } as never,
+    })
+    vi.mocked(walletApi.getUserBillingHistory).mockResolvedValue({
+      success: true,
+      data: { items: [], total: 0 },
+    } as never)
+    vi.mocked(logsApi.getUserLogs).mockResolvedValue({
+      success: true,
+      data: { items: [], total: 0, page: 1, page_size: 20 },
+    })
+  }
+
+  it('is hidden for a regular user with a 4-character code and no referrals', async () => {
+    withUser({})
+    renderConsole(<ConsoleWallet />)
+    await screen.findByText(/No top-ups yet/)
+    await waitFor(() => expect(profileApi.getUserProfile).toHaveBeenCalled())
+    expect(screen.queryByText('Referral')).toBeNull()
+    expect(screen.queryByText(/sign-up\?aff=/)).toBeNull()
+  })
+
+  it('shows the link, invites and amounts to a partner account', async () => {
+    withUser({
+      aff_code: 'openprice',
+      aff_count: 7,
+      aff_quota: 1_250_000,
+      aff_history_quota: 3_000_000,
+    })
+    renderConsole(<ConsoleWallet />)
+
+    expect(await screen.findByText('Referral')).toBeInTheDocument()
+    expect(
+      screen.getByText(`${window.location.origin}/sign-up?aff=openprice`)
+    ).toBeInTheDocument()
+    expect(screen.getByText('7')).toBeInTheDocument()
+    expect(screen.getByText(formatQuota(1_250_000))).toBeInTheDocument()
+    expect(screen.getByText(formatQuota(3_000_000))).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Transfer to balance' })
+    ).toBeEnabled()
+  })
+
+  it('shows the pane for a 4-character code once there are invites', async () => {
+    withUser({ aff_count: 1 })
+    renderConsole(<ConsoleWallet />)
+    expect(await screen.findByText('Referral')).toBeInTheDocument()
+  })
+
+  it('disables the transfer below $1 and says why', async () => {
+    withUser({ aff_code: 'openprice', aff_quota: 499_999 })
+    renderConsole(<ConsoleWallet />)
+
+    const button = await screen.findByRole('button', {
+      name: 'Transfer to balance',
+    })
+    expect(button).toBeDisabled()
+    expect(
+      screen.getByText('You can transfer once it reaches $1.')
+    ).toBeInTheDocument()
+  })
+
+  it('transfers the whole referral credit and reloads the balance', async () => {
+    withUser({ aff_code: 'openprice', aff_quota: 1_250_000 })
+    vi.mocked(walletApi.transferAffiliateQuota).mockResolvedValue({
+      success: true,
+      message: '',
+    })
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => 0)
+    const user = userEvent.setup()
+    renderConsole(<ConsoleWallet />)
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Transfer to balance' })
+    )
+    await waitFor(() =>
+      expect(walletApi.transferAffiliateQuota).toHaveBeenCalledWith({
+        quota: 1_250_000,
+      })
+    )
+    expect(walletApi.transferAffiliateQuota).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(success).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(
+        vi.mocked(profileApi.getUserProfile).mock.calls.length
+      ).toBeGreaterThanOrEqual(2)
+    )
+    success.mockRestore()
+  })
+
+  it('shows the server message when the transfer fails', async () => {
+    withUser({ aff_code: 'openprice', aff_quota: 1_250_000 })
+    vi.mocked(walletApi.transferAffiliateQuota).mockResolvedValue({
+      success: false,
+      message: 'not enough referral credit',
+    })
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+    const user = userEvent.setup()
+    renderConsole(<ConsoleWallet />)
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Transfer to balance' })
+    )
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith('not enough referral credit')
+    )
+    error.mockRestore()
   })
 })
 

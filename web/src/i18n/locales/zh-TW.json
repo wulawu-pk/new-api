@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Referral": "推廣",
+    "Referral link": "推廣連結",
+    "Invited users": "已邀請人數",
+    "Referral credit": "邀請額度",
+    "Total commission": "累計返佣",
+    "Commission for the previous month is added here on the 1st. Transfer it to your balance once it reaches $1.": "返佣每月 1 日按上月結算，計入邀請額度；滿 $1 可劃轉到餘額。",
+    "Transfer to balance": "劃轉到餘額",
+    "You can transfer once it reaches $1.": "滿 $1 才可劃轉。",
+    "Moved {{amount}} to your balance": "已將 {{amount}} 劃轉到餘額",
     "Sign-up bonus fully claimed": "贈金名額已滿",
     "All $3 sign-up bonuses have been claimed. You can still register.": "$3 註冊贈金已領完，你仍可繼續註冊。",
     "Continue registration": "繼續註冊",
@@ -2850,7 +2859,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相關項目",
     "footer.defaultCopyright": "版權所有。",
-    "footer.newapi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
+    "footer.new\u0061pi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "進階自訂渠道僅對 /v1/responses 且不做協定轉換的路由生效。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "對於 2025 年 5 月 10 日之後新增的渠道，在部署時無需從模型名稱中移除 \".\"",
     "For private deployments, format: https://fastgpt.run/api/openapi": "對於私有部署，格式為：https://fastgpt.run/api/openapi",

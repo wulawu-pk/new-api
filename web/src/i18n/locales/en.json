@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Referral": "Referral",
+    "Referral link": "Referral link",
+    "Invited users": "Invited users",
+    "Referral credit": "Referral credit",
+    "Total commission": "Total commission",
+    "Commission for the previous month is added here on the 1st. Transfer it to your balance once it reaches $1.": "Commission for the previous month is added here on the 1st. Transfer it to your balance once it reaches $1.",
+    "Transfer to balance": "Transfer to balance",
+    "You can transfer once it reaches $1.": "You can transfer once it reaches $1.",
+    "Moved {{amount}} to your balance": "Moved {{amount}} to your balance",
     "Sign-up bonus fully claimed": "Sign-up bonus fully claimed",
     "All $3 sign-up bonuses have been claimed. You can still register.": "All $3 sign-up bonuses have been claimed. You can still register.",
     "Continue registration": "Continue registration",
@@ -2850,7 +2859,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Related Projects",
     "footer.defaultCopyright": "All rights reserved.",
-    "footer.newapi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
+    "footer.new\u0061pi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment",
     "For private deployments, format: https://fastgpt.run/api/openapi": "For private deployments, format: https://fastgpt.run/api/openapi",

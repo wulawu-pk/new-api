@@ -54,7 +54,9 @@ import { SELF_USER_QUERY_KEY, useSelfUser } from '../hooks/use-self-user'
 import { ConsolePageHeader } from '../shell/console-shell'
 import { OnlineTopupPane } from './components/online-topup-pane'
 import { RedeemPane } from './components/redeem-pane'
+import { ReferralPane } from './components/referral-pane'
 import { mergeHistory, methodLabel, type WalletHistoryRow } from './lib/history'
+import { isReferralPartner } from './lib/referral'
 
 const COLS = 5
 const HISTORY_SIZE = 20
@@ -213,6 +215,10 @@ export function ConsoleWallet(
           </>
         )}
       </div>
+
+      {self.data && isReferralPartner(self.data) && (
+        <ReferralPane user={self.data} />
+      )}
 
       <Pane title={<b>{t('Top-up history')}</b>}>
         <div className='overflow-x-auto px-1 pt-2 pb-1'>
