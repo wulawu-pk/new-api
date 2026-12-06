@@ -171,6 +171,7 @@ describe('console keys page: edit', () => {
         unlimited_quota: true,
         expected_remain_quota: 0,
         expected_unlimited_quota: false,
+        expected_used_quota: 500000,
       })
     )
     expect(keysApi.updateApiKeyStatus).not.toHaveBeenCalled()
@@ -204,6 +205,7 @@ describe('console keys page: edit', () => {
       remain_quota: parseQuotaFromDollars(20),
       expected_remain_quota: parseQuotaFromDollars(10),
       expected_unlimited_quota: false,
+      expected_used_quota: 500000,
     })
     expect(screen.getByRole('dialog', { name: 'Edit key' })).toBeVisible()
     expect(warning).toHaveBeenCalledWith(
@@ -220,6 +222,7 @@ describe('console keys page: edit', () => {
         remain_quota: parseQuotaFromDollars(20),
         expected_remain_quota: parseQuotaFromDollars(4),
         expected_unlimited_quota: false,
+        expected_used_quota: 500000,
       })
     )
   })
@@ -277,6 +280,7 @@ describe('key patch', () => {
       unlimited_quota: false,
       expected_remain_quota: 0,
       expected_unlimited_quota: true,
+      expected_used_quota: 500000,
     })
   })
 

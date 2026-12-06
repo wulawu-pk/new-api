@@ -115,6 +115,8 @@ export type KeyPatch = {
   /** Quota the dialog was opened with; required with a quota change. */
   expected_remain_quota?: number
   expected_unlimited_quota?: boolean
+  /** Quota already spent when the dialog opened; carried with a quota change. */
+  expected_used_quota?: number
   /** Whether this key may read the account balance. */
   allow_user_quota_query?: boolean
 }
@@ -162,6 +164,7 @@ export function buildKeyPatch(
     }
     patch.expected_remain_quota = key.remain_quota
     patch.expected_unlimited_quota = key.unlimited_quota
+    patch.expected_used_quota = key.used_quota
   }
 
   return Object.keys(patch).length > 0 ? patch : null
@@ -176,5 +179,11 @@ export function maskedKeyTail(key: string): string {
 /** Default name for a key created automatically after sign-up. */
 export function autoKeyName(client: string | undefined, group: string): string {
   const base = (client || group).toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')
-  return base.replaceAll(/^-+|-+$/g, '').slice(0, 40) || 'my-key'
+  // Trim after slicing too: the 40th character may itself be a separator.
+  return (
+    base
+      .replaceAll(/^-+|-+$/g, '')
+      .slice(0, 40)
+      .replace(/-+$/, '') || 'my-key'
+  )
 }
