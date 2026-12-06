@@ -28,11 +28,11 @@ func RunExpr(exprStr string, params TokenParams) (float64, TraceResult, error) {
 }
 
 func RunExprWithRequest(exprStr string, params TokenParams, request RequestInput) (float64, TraceResult, error) {
-	entry, err := compileEntryFromCacheByHash(exprStr, ExprHashString(exprStr))
+	entry, err := compileEntryFromCache(exprStr)
 	if err != nil {
 		return 0, TraceResult{}, err
 	}
-	return runProgram(entry.prog, entry.requestRules, entry.usedVars, params, request)
+	return runEntry(entry, params, request)
 }
 
 // RunExprByHash is like RunExpr but accepts a pre-computed hash for the cache
@@ -46,6 +46,44 @@ func RunExprByHashWithRequest(exprStr, hash string, params TokenParams, request 
 	entry, err := compileEntryFromCacheByHash(exprStr, hash)
 	if err != nil {
 		return 0, TraceResult{}, err
+	}
+	return runEntry(entry, params, request)
+}
+
+func runEntry(entry *cachedEntry, params TokenParams, request RequestInput) (float64, TraceResult, error) {
+	if fast := entry.getFast(); fast != nil {
+		ctx := fastEvalCtx{
+			params:     params,
+			imageCount: 1,
+			request:    request,
+			trace: TraceResult{
+				BillingUnit: BillingUnitToken,
+			},
+		}
+		if len(entry.requestRules) > 0 {
+			ctx.trace.RequestRules = make([]RequestRuleTrace, len(entry.requestRules))
+			copy(ctx.trace.RequestRules, entry.requestRules)
+		}
+		if entry.hasImageCount {
+			imageCount := 1
+			if request.ImageCount != nil {
+				imageCount = *request.ImageCount
+			}
+			if imageCount < 1 || imageCount > dto.MaxImageN {
+				return 0, ctx.trace, fmt.Errorf("image_count must be between 1 and %d", dto.MaxImageN)
+			}
+			ctx.imageCount = float64(imageCount)
+			ctx.trace.ImageCount = &imageCount
+		}
+		if f, ok := fast.evalFloat(fast.root, &ctx); ok {
+			return f, ctx.trace, nil
+		}
+		val, ok := fast.eval(fast.root, &ctx)
+		if ok {
+			if f, numOK := toFloat(val); numOK {
+				return f, ctx.trace, nil
+			}
+		}
 	}
 	return runProgram(entry.prog, entry.requestRules, entry.usedVars, params, request)
 }

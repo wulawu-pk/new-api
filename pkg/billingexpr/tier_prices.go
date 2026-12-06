@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
+	"unsafe"
 
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/parser"
@@ -42,6 +44,148 @@ type TierPrices struct {
 	Constant   float64            `json:"constant,omitempty"`
 }
 
+type tierPriceCacheKey struct {
+	exprStr     string
+	matchedTier string
+	taskUsage   bool
+}
+
+type tierPriceCoeff struct {
+	name string
+	base float64
+}
+
+type tierPriceBase struct {
+	unit        string
+	isFixed     bool
+	fixedAmount float64
+	constantUSD float64
+	hasConstant bool
+	tokens      []tierPriceCoeff
+	usages      []tierPriceCoeff
+	err         error
+}
+
+var (
+	tierPriceCacheMu sync.RWMutex
+	tierPriceCache   = make(map[tierPriceCacheKey]*tierPriceBase, 64)
+)
+
+func getTierPriceBase(exprStr, matchedTier string, taskUsage bool) *tierPriceBase {
+	key := tierPriceCacheKey{exprStr: exprStr, matchedTier: matchedTier, taskUsage: taskUsage}
+	tierPriceCacheMu.RLock()
+	if base, ok := tierPriceCache[key]; ok {
+		tierPriceCacheMu.RUnlock()
+		return base
+	}
+	tierPriceCacheMu.RUnlock()
+
+	base := computeTierPriceBase(exprStr, matchedTier, taskUsage)
+	tierPriceCacheMu.Lock()
+	if len(tierPriceCache) >= maxCacheSize {
+		tierPriceCache = make(map[tierPriceCacheKey]*tierPriceBase, 64)
+	}
+	tierPriceCache[key] = base
+	tierPriceCacheMu.Unlock()
+	return base
+}
+
+func computeTierPriceBase(exprStr, matchedTier string, taskUsage bool) *tierPriceBase {
+	_, body := ParseExprVersion(exprStr)
+	tree, err := parser.Parse(body)
+	if err != nil {
+		return &tierPriceBase{err: fmt.Errorf("parse billing expression: %w", err)}
+	}
+	tierBody := findTierBody(tree.Node, matchedTier)
+	if tierBody == nil {
+		return &tierPriceBase{err: fmt.Errorf("tier %q not found", matchedTier)}
+	}
+
+	// fixed(N) tiers: the price is the literal itself.
+	if call, ok := tierBody.(*ast.CallNode); ok {
+		if callee, direct := call.Callee.(*ast.IdentifierNode); direct && callee.Value == "fixed" {
+			if taskUsage {
+				return &tierPriceBase{err: fmt.Errorf("fixed pricing is not supported for task usage expressions")}
+			}
+			if len(call.Arguments) != 1 {
+				return &tierPriceBase{err: fmt.Errorf("fixed() takes one argument")}
+			}
+			amount, literal := requestRuleNumber(call.Arguments[0])
+			if !literal || amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
+				return &tierPriceBase{err: fmt.Errorf("fixed price must be a non-negative numeric literal")}
+			}
+			return &tierPriceBase{
+				unit:        TierPriceUnitRequest,
+				isFixed:     true,
+				fixedAmount: amount,
+			}
+		}
+	}
+
+	usageKeys := make([]string, 0)
+	seen := make(map[string]bool)
+	if err := collectLinearBodyVars(tierBody, &usageKeys, seen); err != nil {
+		return &tierPriceBase{err: err}
+	}
+	vars := make([]string, 0, len(tierPriceTokenVars)+len(usageKeys))
+	vars = append(vars, tierPriceTokenVars...)
+	for _, key := range usageKeys {
+		vars = append(vars, usageVarName(key))
+	}
+
+	constant, coefficients, err := linearCoefficients(tierBody, vars)
+	if err != nil {
+		return &tierPriceBase{err: err}
+	}
+
+	// v1: expression output / 1e6 = USD. Task usage: expression output = USD.
+	toUSD := 1.0 / 1_000_000
+	tokenToPerMillion := 1.0
+	if taskUsage {
+		toUSD = 1
+		tokenToPerMillion = 1_000_000
+	}
+
+	base := &tierPriceBase{}
+	for _, name := range tierPriceTokenVars {
+		if !seen[name] {
+			continue
+		}
+		base.tokens = append(base.tokens, tierPriceCoeff{
+			name: name,
+			base: coefficients[name] * tokenToPerMillion,
+		})
+	}
+	hasCredits := false
+	for _, key := range usageKeys {
+		if key == "credits" {
+			hasCredits = true
+		}
+		base.usages = append(base.usages, tierPriceCoeff{
+			name: key,
+			base: coefficients[usageVarName(key)] * toUSD,
+		})
+	}
+	if constant != 0 {
+		base.hasConstant = true
+		base.constantUSD = constant * toUSD
+	}
+
+	switch {
+	case taskUsage:
+		base.unit = TierPriceUnitTask
+	case hasCredits && len(base.tokens) == 0:
+		base.unit = TierPriceUnitCredit
+	case len(base.tokens) > 0:
+		base.unit = TierPriceUnitToken
+	case len(base.usages) > 0:
+		base.unit = TierPriceUnitUsage
+	default:
+		base.unit = TierPriceUnitRequest
+	}
+	return base
+}
+
 // ComputeTierPrices reads the unit prices of the tier named matchedTier from a
 // billing expression and multiplies them by groupRatio. taskUsage selects the
 // task conversion (expression output is USD) instead of the v1 convention
@@ -58,91 +202,31 @@ func ComputeTierPrices(exprStr, matchedTier string, taskUsage bool, groupRatio f
 	if math.IsNaN(groupRatio) || math.IsInf(groupRatio, 0) || groupRatio < 0 {
 		return nil, fmt.Errorf("invalid group ratio %v", groupRatio)
 	}
-	_, body := ParseExprVersion(exprStr)
-	tree, err := parser.Parse(body)
-	if err != nil {
-		return nil, fmt.Errorf("parse billing expression: %w", err)
+	base := getTierPriceBase(exprStr, matchedTier, taskUsage)
+	if base.err != nil {
+		return nil, base.err
 	}
-	tierBody := findTierBody(tree.Node, matchedTier)
-	if tierBody == nil {
-		return nil, fmt.Errorf("tier %q not found", matchedTier)
+	if base.isFixed {
+		fixed := roundTierPrice(base.fixedAmount * groupRatio)
+		return &TierPrices{Unit: base.unit, Fixed: &fixed}, nil
 	}
-
-	// fixed(N) tiers: the price is the literal itself.
-	if call, ok := tierBody.(*ast.CallNode); ok {
-		if callee, direct := call.Callee.(*ast.IdentifierNode); direct && callee.Value == "fixed" {
-			if taskUsage {
-				return nil, fmt.Errorf("fixed pricing is not supported for task usage expressions")
-			}
-			if len(call.Arguments) != 1 {
-				return nil, fmt.Errorf("fixed() takes one argument")
-			}
-			amount, literal := requestRuleNumber(call.Arguments[0])
-			if !literal || amount < 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
-				return nil, fmt.Errorf("fixed price must be a non-negative numeric literal")
-			}
-			fixed := roundTierPrice(amount * groupRatio)
-			return &TierPrices{Unit: TierPriceUnitRequest, Fixed: &fixed}, nil
+	prices := &TierPrices{Unit: base.unit}
+	if len(base.tokens) > 0 {
+		pm := make(map[string]float64, len(base.tokens))
+		for _, c := range base.tokens {
+			pm[c.name] = roundTierPrice(c.base * groupRatio)
 		}
+		prices.PerMillion = pm
 	}
-
-	usageKeys := make([]string, 0)
-	seen := make(map[string]bool)
-	if err := collectLinearBodyVars(tierBody, &usageKeys, seen); err != nil {
-		return nil, err
-	}
-	vars := make([]string, 0, len(tierPriceTokenVars)+len(usageKeys))
-	vars = append(vars, tierPriceTokenVars...)
-	for _, key := range usageKeys {
-		vars = append(vars, usageVarName(key))
-	}
-
-	constant, coefficients, err := linearCoefficients(tierBody, vars)
-	if err != nil {
-		return nil, err
-	}
-
-	// v1: expression output / 1e6 = USD. Task usage: expression output = USD.
-	toUSD := 1.0 / 1_000_000
-	tokenToPerMillion := 1.0
-	if taskUsage {
-		toUSD = 1
-		tokenToPerMillion = 1_000_000
-	}
-
-	prices := &TierPrices{}
-	// Every variable the body names is listed, a zero price included, so a
-	// free dimension reads "$0" instead of disappearing.
-	for _, name := range tierPriceTokenVars {
-		if !seen[name] {
-			continue
+	if len(base.usages) > 0 {
+		pu := make(map[string]float64, len(base.usages))
+		for _, c := range base.usages {
+			pu[c.name] = roundTierPrice(c.base * groupRatio)
 		}
-		if prices.PerMillion == nil {
-			prices.PerMillion = make(map[string]float64)
-		}
-		prices.PerMillion[name] = roundTierPrice(coefficients[name] * tokenToPerMillion * groupRatio)
+		prices.PerUnit = pu
 	}
-	for _, key := range usageKeys {
-		if prices.PerUnit == nil {
-			prices.PerUnit = make(map[string]float64)
-		}
-		prices.PerUnit[key] = roundTierPrice(coefficients[usageVarName(key)] * toUSD * groupRatio)
-	}
-	if constant != 0 {
-		prices.Constant = roundTierPrice(constant * toUSD * groupRatio)
-	}
-
-	switch {
-	case taskUsage:
-		prices.Unit = TierPriceUnitTask
-	case hasCreditPrice(prices.PerUnit) && len(prices.PerMillion) == 0:
-		prices.Unit = TierPriceUnitCredit
-	case len(prices.PerMillion) > 0:
-		prices.Unit = TierPriceUnitToken
-	case len(prices.PerUnit) > 0:
-		prices.Unit = TierPriceUnitUsage
-	default:
-		prices.Unit = TierPriceUnitRequest
+	if base.hasConstant {
+		prices.Constant = roundTierPrice(base.constantUSD * groupRatio)
 	}
 	return prices, nil
 }
@@ -357,7 +441,9 @@ func linearCoefficients(body ast.Node, vars []string) (float64, map[string]float
 // roundTierPrice trims binary floating-point noise (0.24999999999999997 →
 // 0.25) while keeping 12 significant digits.
 func roundTierPrice(value float64) float64 {
-	rounded, err := strconv.ParseFloat(strconv.FormatFloat(value, 'g', 12, 64), 64)
+	var buf [32]byte
+	b := strconv.AppendFloat(buf[:0], value, 'g', 12, 64)
+	rounded, err := strconv.ParseFloat(unsafe.String(unsafe.SliceData(b), len(b)), 64)
 	if err != nil {
 		return value
 	}

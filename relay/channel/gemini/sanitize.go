@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -138,7 +139,35 @@ func geminiResponseKeys(withUsage bool) map[string]jsonFilter {
 	return keys
 }
 
-// geminiCamelCase normalizes protobuf JSON aliases at protocol boundaries.
+func geminiCamelCaseBuf(name string, buf []byte) (string, bool) {
+	if strings.IndexByte(name, '_') < 0 {
+		return name, false
+	}
+	out := buf[:0]
+	upperNext := false
+	segLen := 0
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c == '_' {
+			if segLen == 0 {
+				return name, false
+			}
+			upperNext = true
+			segLen = 0
+			continue
+		}
+		if upperNext && c >= 'a' && c <= 'z' {
+			c = c - 'a' + 'A'
+		}
+		upperNext = false
+		segLen++
+		out = append(out, c)
+	}
+	if segLen == 0 {
+		return name, false
+	}
+	return helper.BytesToStringRO(out), true
+}
 func geminiCamelCase(name string) string {
 	if !strings.Contains(name, "_") {
 		return name
@@ -272,6 +301,462 @@ func publicClaudeJSON(response *dto.ClaudeResponse) ([]byte, error) {
 
 var publicClaudeUsageKeys = fields("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
+type geminiFieldKind uint8
+
+const (
+	gkScalar geminiFieldKind = iota
+	gkKeep
+	gkScalars
+	gkObject
+	gkArray
+	gkBlockReason
+)
+
+type compiledGeminiField struct {
+	bit        uint64
+	quotedName string
+	kind       geminiFieldKind
+	child      *compiledGeminiSchema
+}
+
+type compiledGeminiSchema struct {
+	fields map[string]compiledGeminiField
+}
+
+func compileGeminiScalarFields(names ...string) *compiledGeminiSchema {
+	m := make(map[string]compiledGeminiField, len(names))
+	for i, name := range names {
+		m[name] = compiledGeminiField{
+			bit:        1 << i,
+			quotedName: strconv.Quote(name),
+			kind:       gkScalar,
+		}
+	}
+	return &compiledGeminiSchema{fields: m}
+}
+
+type geminiFieldDef struct {
+	name  string
+	kind  geminiFieldKind
+	child *compiledGeminiSchema
+}
+
+func compileGeminiSchema(defs ...geminiFieldDef) *compiledGeminiSchema {
+	m := make(map[string]compiledGeminiField, len(defs))
+	for i, d := range defs {
+		m[d.name] = compiledGeminiField{
+			bit:        1 << i,
+			quotedName: strconv.Quote(d.name),
+			kind:       d.kind,
+			child:      d.child,
+		}
+	}
+	return &compiledGeminiSchema{fields: m}
+}
+
+var (
+	compiledGeminiUsageSchema      *compiledGeminiSchema
+	compiledGeminiResponseNoUsage  *compiledGeminiSchema
+	compiledGeminiResponseWithUse  *compiledGeminiSchema
+	compiledGeminiEmbeddingSchema  *compiledGeminiSchema
+	compiledGeminiPublicUsage      *compiledGeminiSchema
+	compiledGeminiPublicClaude     *compiledGeminiSchema
+	geminiAliasProtocolKeySet      map[string]bool
+)
+
+func init() {
+	inlineDataSchema := compileGeminiScalarFields("mimeType", "data", "displayName")
+	fileDataSchema := compileGeminiScalarFields("mimeType", "fileUri", "displayName")
+	mediaSchema := compileGeminiSchema(
+		geminiFieldDef{"inlineData", gkObject, inlineDataSchema},
+		geminiFieldDef{"fileData", gkObject, fileDataSchema},
+	)
+	partialArgsSchema := compileGeminiScalarFields("jsonPath", "numberValue", "stringValue", "boolValue", "nullValue", "willContinue")
+	partSchema := compileGeminiSchema(
+		geminiFieldDef{"text", gkScalar, nil},
+		geminiFieldDef{"thought", gkScalar, nil},
+		geminiFieldDef{"thoughtSignature", gkScalar, nil},
+		geminiFieldDef{"inlineData", gkObject, inlineDataSchema},
+		geminiFieldDef{"fileData", gkObject, fileDataSchema},
+		geminiFieldDef{"functionCall", gkObject, compileGeminiSchema(
+			geminiFieldDef{"id", gkScalar, nil},
+			geminiFieldDef{"name", gkScalar, nil},
+			geminiFieldDef{"args", gkKeep, nil},
+			geminiFieldDef{"willContinue", gkScalar, nil},
+			geminiFieldDef{"partialArgs", gkArray, partialArgsSchema},
+		)},
+		geminiFieldDef{"functionResponse", gkObject, compileGeminiSchema(
+			geminiFieldDef{"id", gkScalar, nil},
+			geminiFieldDef{"name", gkScalar, nil},
+			geminiFieldDef{"response", gkKeep, nil},
+			geminiFieldDef{"willContinue", gkScalar, nil},
+			geminiFieldDef{"scheduling", gkScalar, nil},
+			geminiFieldDef{"parts", gkArray, mediaSchema},
+		)},
+		geminiFieldDef{"executableCode", gkObject, compileGeminiScalarFields("language", "code")},
+		geminiFieldDef{"codeExecutionResult", gkObject, compileGeminiScalarFields("outcome", "output")},
+		geminiFieldDef{"videoMetadata", gkObject, compileGeminiScalarFields("startOffset", "endOffset", "fps")},
+		geminiFieldDef{"mediaResolution", gkObject, compileGeminiScalarFields("level", "numTokens")},
+	)
+	safetyRatingsSchema := compileGeminiScalarFields("category", "probability", "probabilityScore", "severity", "severityScore", "blocked", "overwrittenThreshold")
+	groundingSchema := compileGeminiSchema(
+		geminiFieldDef{"webSearchQueries", gkScalars, nil},
+		geminiFieldDef{"imageSearchQueries", gkScalars, nil},
+		geminiFieldDef{"retrievalQueries", gkScalars, nil},
+		geminiFieldDef{"googleMapsWidgetContextToken", gkScalar, nil},
+		geminiFieldDef{"searchEntryPoint", gkObject, compileGeminiScalarFields("renderedContent", "sdkBlob")},
+		geminiFieldDef{"retrievalMetadata", gkObject, compileGeminiScalarFields("googleSearchDynamicRetrievalScore")},
+		geminiFieldDef{"sourceFlaggingUris", gkArray, compileGeminiScalarFields("sourceId", "flagContentUri")},
+		geminiFieldDef{"groundingChunks", gkArray, compileGeminiSchema(
+			geminiFieldDef{"web", gkObject, compileGeminiScalarFields("uri", "title", "domain")},
+			geminiFieldDef{"image", gkObject, compileGeminiScalarFields("sourceUri", "imageUri", "title", "domain")},
+			geminiFieldDef{"retrievedContext", gkObject, compileGeminiScalarFields("uri", "title", "text", "documentName", "fileSearchStore")},
+			geminiFieldDef{"maps", gkObject, compileGeminiSchema(
+				geminiFieldDef{"uri", gkScalar, nil},
+				geminiFieldDef{"title", gkScalar, nil},
+				geminiFieldDef{"text", gkScalar, nil},
+				geminiFieldDef{"placeId", gkScalar, nil},
+				geminiFieldDef{"placeAnswerSources", gkObject, compileGeminiSchema(
+					geminiFieldDef{"reviewSnippets", gkArray, compileGeminiScalarFields("reviewId", "googleMapsUri", "title")},
+				)},
+			)},
+		)},
+		geminiFieldDef{"groundingSupports", gkArray, compileGeminiSchema(
+			geminiFieldDef{"segment", gkObject, compileGeminiScalarFields("partIndex", "startIndex", "endIndex", "text")},
+			geminiFieldDef{"groundingChunkIndices", gkScalars, nil},
+			geminiFieldDef{"confidenceScores", gkScalars, nil},
+		)},
+	)
+	logprobCandSchema := compileGeminiScalarFields("token", "tokenId", "logProbability")
+	compiledGeminiUsageSchema = compileGeminiScalarFields("promptTokenCount", "candidatesTokenCount", "totalTokenCount", "thoughtsTokenCount", "cachedContentTokenCount", "toolUsePromptTokenCount")
+	contentSchema := compileGeminiSchema(
+		geminiFieldDef{"role", gkScalar, nil},
+		geminiFieldDef{"parts", gkArray, partSchema},
+	)
+	candidateSchema := compileGeminiSchema(
+		geminiFieldDef{"content", gkObject, contentSchema},
+		geminiFieldDef{"finishReason", gkScalar, nil},
+		geminiFieldDef{"index", gkScalar, nil},
+		geminiFieldDef{"tokenCount", gkScalar, nil},
+		geminiFieldDef{"safetyRatings", gkArray, safetyRatingsSchema},
+		geminiFieldDef{"groundingMetadata", gkObject, groundingSchema},
+		geminiFieldDef{"avgLogprobs", gkScalar, nil},
+		geminiFieldDef{"citationMetadata", gkObject, compileGeminiSchema(
+			geminiFieldDef{"citationSources", gkArray, compileGeminiSchema(
+				geminiFieldDef{"startIndex", gkScalar, nil},
+				geminiFieldDef{"endIndex", gkScalar, nil},
+				geminiFieldDef{"uri", gkScalar, nil},
+				geminiFieldDef{"license", gkScalar, nil},
+				geminiFieldDef{"publicationDate", gkObject, compileGeminiScalarFields("year", "month", "day")},
+			)},
+		)},
+		geminiFieldDef{"urlContextMetadata", gkObject, compileGeminiSchema(
+			geminiFieldDef{"urlMetadata", gkArray, compileGeminiScalarFields("retrievedUrl", "urlRetrievalStatus")},
+		)},
+		geminiFieldDef{"logprobsResult", gkObject, compileGeminiSchema(
+			geminiFieldDef{"topCandidates", gkArray, compileGeminiSchema(
+				geminiFieldDef{"candidates", gkArray, logprobCandSchema},
+			)},
+			geminiFieldDef{"chosenCandidates", gkArray, logprobCandSchema},
+			geminiFieldDef{"logProbabilitySum", gkScalar, nil},
+		)},
+	)
+	promptFeedbackSchema := compileGeminiSchema(
+		geminiFieldDef{"blockReason", gkBlockReason, nil},
+		geminiFieldDef{"safetyRatings", gkArray, safetyRatingsSchema},
+	)
+	compiledGeminiResponseNoUsage = compileGeminiSchema(
+		geminiFieldDef{"candidates", gkArray, candidateSchema},
+		geminiFieldDef{"promptFeedback", gkObject, promptFeedbackSchema},
+		geminiFieldDef{"modelVersion", gkScalar, nil},
+		geminiFieldDef{"responseId", gkScalar, nil},
+	)
+	compiledGeminiResponseWithUse = compileGeminiSchema(
+		geminiFieldDef{"candidates", gkArray, candidateSchema},
+		geminiFieldDef{"promptFeedback", gkObject, promptFeedbackSchema},
+		geminiFieldDef{"modelVersion", gkScalar, nil},
+		geminiFieldDef{"responseId", gkScalar, nil},
+		geminiFieldDef{"usageMetadata", gkObject, compiledGeminiUsageSchema},
+	)
+	embeddingItemSchema := compileGeminiSchema(geminiFieldDef{"values", gkKeep, nil})
+	compiledGeminiEmbeddingSchema = compileGeminiSchema(
+		geminiFieldDef{"embedding", gkObject, embeddingItemSchema},
+		geminiFieldDef{"embeddings", gkArray, embeddingItemSchema},
+	)
+	cachedDetailSchema := compileGeminiSchema(geminiFieldDef{"cached_tokens", gkKeep, nil})
+	reasoningDetailSchema := compileGeminiSchema(geminiFieldDef{"reasoning_tokens", gkKeep, nil})
+	compiledGeminiPublicUsage = compileGeminiSchema(
+		geminiFieldDef{"prompt_tokens", gkKeep, nil},
+		geminiFieldDef{"completion_tokens", gkKeep, nil},
+		geminiFieldDef{"total_tokens", gkKeep, nil},
+		geminiFieldDef{"input_tokens", gkKeep, nil},
+		geminiFieldDef{"output_tokens", gkKeep, nil},
+		geminiFieldDef{"prompt_tokens_details", gkObject, cachedDetailSchema},
+		geminiFieldDef{"input_tokens_details", gkObject, cachedDetailSchema},
+		geminiFieldDef{"completion_tokens_details", gkObject, reasoningDetailSchema},
+		geminiFieldDef{"output_tokens_details", gkObject, reasoningDetailSchema},
+	)
+	compiledGeminiPublicClaude = compileGeminiScalarFields("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+	geminiAliasProtocolKeySet = make(map[string]bool, 64)
+	for k := range geminiPartKeys {
+		geminiAliasProtocolKeySet[k] = true
+	}
+	for k := range geminiCandidateKeys {
+		geminiAliasProtocolKeySet[k] = true
+	}
+	for k := range geminiUsageKeys {
+		geminiAliasProtocolKeySet[k] = true
+	}
+	for _, k := range []string{
+		"usageMetadata", "promptFeedback", "blockReason", "modelVersion", "responseId",
+		"mimeType", "fileUri", "partialArgs", "willContinue", "jsonPath", "numberValue",
+		"boolValue", "stringValue", "nullValue", "webSearchQueries", "imageSearchQueries",
+		"promptTokensDetails", "candidatesTokensDetails", "toolUsePromptTokensDetails", "tokenCount",
+	} {
+		geminiAliasProtocolKeySet[k] = true
+	}
+}
+
+func appendGeminiValueV(dst, b []byte, vStart int, f compiledGeminiField) ([]byte, int) {
+	if vStart >= len(b) {
+		return dst, -1
+	}
+	c := b[vStart]
+	switch f.kind {
+	case gkScalar:
+		end := helper.ValidJSONValueEnd(b, vStart)
+		if end < 0 {
+			return dst, -1
+		}
+		if c == '{' || c == '[' {
+			return append(dst, "null"...), end
+		}
+		return append(dst, b[vStart:end]...), end
+	case gkKeep:
+		end := helper.ValidJSONValueEnd(b, vStart)
+		if end < 0 {
+			return dst, -1
+		}
+		return append(dst, b[vStart:end]...), end
+	case gkScalars:
+		if c != '[' {
+			end := helper.ValidJSONValueEnd(b, vStart)
+			if end < 0 {
+				return dst, -1
+			}
+			return append(dst, "[]"...), end
+		}
+		p := helper.SkipJSONWS(b, vStart+1)
+		if p >= len(b) {
+			return dst, -1
+		}
+		if b[p] == ']' {
+			return append(dst, b[vStart:p+1]...), p + 1
+		}
+		allScalar := true
+		for {
+			if b[p] == '{' || b[p] == '[' {
+				allScalar = false
+			}
+			eEnd := helper.ValidJSONValueEnd(b, p)
+			if eEnd < 0 {
+				return dst, -1
+			}
+			p = helper.SkipJSONWS(b, eEnd)
+			if p >= len(b) {
+				return dst, -1
+			}
+			if b[p] == ',' {
+				p = helper.SkipJSONWS(b, p+1)
+				if p >= len(b) {
+					return dst, -1
+				}
+				continue
+			}
+			if b[p] == ']' {
+				if allScalar {
+					return append(dst, b[vStart:p+1]...), p + 1
+				}
+				return append(dst, "[]"...), p + 1
+			}
+			return dst, -1
+		}
+	case gkBlockReason:
+		if c == '"' {
+			end, hasEsc := helper.ValidJSONStringEnd(b, vStart)
+			if end < 0 {
+				return dst, -1
+			}
+			val := helper.JSONStringValue(b, vStart, end, hasEsc)
+			return appendQuotedBlockReason(dst, val), end
+		}
+		end := helper.ValidJSONValueEnd(b, vStart)
+		if end < 0 {
+			return dst, -1
+		}
+		return append(dst, `"OTHER"`...), end
+	case gkObject:
+		if c != '{' {
+			end := helper.ValidJSONValueEnd(b, vStart)
+			if end < 0 {
+				return dst, -1
+			}
+			return append(dst, "{}"...), end
+		}
+		return appendGeminiObjectV(dst, b, vStart, f.child)
+	case gkArray:
+		if c != '[' {
+			end := helper.ValidJSONValueEnd(b, vStart)
+			if end < 0 {
+				return dst, -1
+			}
+			return append(dst, "[]"...), end
+		}
+		return appendGeminiArrayV(dst, b, vStart, f.child)
+	}
+	return dst, -1
+}
+
+func appendQuotedBlockReason(dst []byte, reason string) []byte {
+	switch reason {
+	case "BLOCK_REASON_UNSPECIFIED":
+		return append(dst, `"BLOCK_REASON_UNSPECIFIED"`...)
+	case "SAFETY":
+		return append(dst, `"SAFETY"`...)
+	case "OTHER":
+		return append(dst, `"OTHER"`...)
+	case "BLOCKLIST":
+		return append(dst, `"BLOCKLIST"`...)
+	case "PROHIBITED_CONTENT":
+		return append(dst, `"PROHIBITED_CONTENT"`...)
+	case "IMAGE_SAFETY":
+		return append(dst, `"IMAGE_SAFETY"`...)
+	default:
+		return append(dst, `"OTHER"`...)
+	}
+}
+
+func appendGeminiObjectV(dst, b []byte, objStart int, schema *compiledGeminiSchema) ([]byte, int) {
+	if objStart >= len(b) || b[objStart] != '{' {
+		return dst, -1
+	}
+	p := helper.SkipJSONWS(b, objStart+1)
+	if p >= len(b) {
+		return dst, -1
+	}
+	dst = append(dst, '{')
+	if b[p] == '}' {
+		return append(dst, '}'), p + 1
+	}
+	begin := len(dst)
+	var seen uint64
+	for {
+		if b[p] != '"' {
+			return dst, -1
+		}
+		kStart := p
+		kEnd, kEsc := helper.ValidJSONStringEnd(b, p)
+		if kEnd < 0 {
+			return dst, -1
+		}
+		p = helper.SkipJSONWS(b, kEnd)
+		if p >= len(b) || b[p] != ':' {
+			return dst, -1
+		}
+		vStart := helper.SkipJSONWS(b, p+1)
+		if vStart >= len(b) {
+			return dst, -1
+		}
+		name := helper.JSONStringValue(b, kStart, kEnd, kEsc)
+		f, ok := schema.fields[name]
+		if !ok && strings.IndexByte(name, '_') >= 0 {
+			var camelBuf [64]byte
+			if camel, changed := geminiCamelCaseBuf(name, camelBuf[:0]); changed {
+				f, ok = schema.fields[camel]
+			}
+		}
+		var vEnd int
+		if !ok || seen&f.bit != 0 {
+			vEnd = helper.ValidJSONValueEnd(b, vStart)
+			if vEnd < 0 {
+				return dst, -1
+			}
+		} else {
+			seen |= f.bit
+			if len(dst) > begin {
+				dst = append(dst, ',')
+			}
+			dst = append(dst, f.quotedName...)
+			dst = append(dst, ':')
+			dst, vEnd = appendGeminiValueV(dst, b, vStart, f)
+			if vEnd < 0 {
+				return dst, -1
+			}
+		}
+		p = helper.SkipJSONWS(b, vEnd)
+		if p >= len(b) {
+			return dst, -1
+		}
+		if b[p] == ',' {
+			p = helper.SkipJSONWS(b, p+1)
+			if p >= len(b) {
+				return dst, -1
+			}
+			continue
+		}
+		if b[p] == '}' {
+			return append(dst, '}'), p + 1
+		}
+		return dst, -1
+	}
+}
+
+func appendGeminiArrayV(dst, b []byte, arrStart int, itemSchema *compiledGeminiSchema) ([]byte, int) {
+	p := helper.SkipJSONWS(b, arrStart+1)
+	if p >= len(b) {
+		return dst, -1
+	}
+	dst = append(dst, '[')
+	if b[p] == ']' {
+		return append(dst, ']'), p + 1
+	}
+	n := 0
+	for {
+		var eEnd int
+		if b[p] == '{' {
+			if n > 0 {
+				dst = append(dst, ',')
+			}
+			dst, eEnd = appendGeminiObjectV(dst, b, p, itemSchema)
+			if eEnd < 0 {
+				return dst, -1
+			}
+			n++
+		} else {
+			eEnd = helper.ValidJSONValueEnd(b, p)
+			if eEnd < 0 {
+				return dst, -1
+			}
+		}
+		p = helper.SkipJSONWS(b, eEnd)
+		if p >= len(b) {
+			return dst, -1
+		}
+		if b[p] == ',' {
+			p = helper.SkipJSONWS(b, p+1)
+			if p >= len(b) {
+				return dst, -1
+			}
+			continue
+		}
+		if b[p] == ']' {
+			return append(dst, ']'), p + 1
+		}
+		return dst, -1
+	}
+}
+
 // sanitizeNativeGeminiBody returns the public form of one native Gemini JSON
 // document (a generateContent body). Anything that is not a JSON object is
 // returned unchanged; callers parse it before this point.
@@ -280,10 +765,20 @@ func sanitizeNativeGeminiBody(data []byte) []byte {
 }
 
 func sanitizeNativeGemini(data []byte, withUsage bool) []byte {
-	if len(data) == 0 || !gjson.ValidBytes(data) || !gjson.ParseBytes(data).IsObject() {
+	rootStart := helper.SkipJSONWS(data, 0)
+	if rootStart >= len(data) || data[rootStart] != '{' {
 		return data
 	}
-	return []byte(filterObject(string(data), geminiResponseKeys(withUsage)))
+	schema := compiledGeminiResponseNoUsage
+	if withUsage {
+		schema = compiledGeminiResponseWithUse
+	}
+	out := make([]byte, 0, len(data))
+	out, end := appendGeminiObjectV(out, data, rootStart, schema)
+	if end < 0 || helper.SkipJSONWS(data, end) != len(data) {
+		return data
+	}
+	return out
 }
 
 var geminiEmbeddingItemKeys = map[string]jsonFilter{
@@ -296,10 +791,16 @@ var geminiEmbeddingKeys = map[string]jsonFilter{
 }
 
 func sanitizeNativeGeminiEmbeddingBody(data []byte) []byte {
-	if len(data) == 0 || !gjson.ValidBytes(data) || !gjson.ParseBytes(data).IsObject() {
+	rootStart := helper.SkipJSONWS(data, 0)
+	if rootStart >= len(data) || data[rootStart] != '{' {
 		return data
 	}
-	return []byte(filterObject(string(data), geminiEmbeddingKeys))
+	out := make([]byte, 0, len(data))
+	out, end := appendGeminiObjectV(out, data, rootStart, compiledGeminiEmbeddingSchema)
+	if end < 0 || helper.SkipJSONWS(data, end) != len(data) {
+		return data
+	}
+	return out
 }
 
 // publicBlockReasons are Google's documented BlockReason values; anything else
@@ -364,36 +865,224 @@ func geminiEnvelopeError(data []byte) *types.NewAPIError {
 	return err
 }
 
+func geminiEqualLower(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 0x80 || cb >= 0x80 {
+			return strings.ToLower(a) == strings.ToLower(b)
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+type geminiAliasEdit struct {
+	from int
+	to   int
+	name string
+}
+
+type geminiPrepState struct {
+	edits    []geminiAliasEdit
+	errStart int
+	errEnd   int
+	hasErr   bool
+}
+
+func validateAndCheckGeminiValue(b []byte, p int, parent string, depth int, recordAlias bool, st *geminiPrepState) (int, bool) {
+	if p >= len(b) {
+		return -1, false
+	}
+	switch b[p] {
+	case '{':
+		if depth > 128 {
+			return -1, true
+		}
+		return validateAndCheckGeminiObject(b, p, parent, depth, recordAlias, st)
+	case '[':
+		if depth > 128 {
+			return -1, true
+		}
+		return validateAndCheckGeminiArray(b, p, depth, recordAlias, st)
+	default:
+		end := helper.ValidJSONValueEnd(b, p)
+		return end, false
+	}
+}
+
+func validateAndCheckGeminiObject(b []byte, objStart int, parent string, depth int, recordAlias bool, st *geminiPrepState) (int, bool) {
+	p := helper.SkipJSONWS(b, objStart+1)
+	if p >= len(b) {
+		return -1, false
+	}
+	if b[p] == '}' {
+		return p + 1, false
+	}
+	var seenArr [16]string
+	seenN := 0
+	var seenMap map[string]struct{}
+
+	for {
+		if b[p] != '"' {
+			return -1, false
+		}
+		kStart := p
+		kEnd, kEsc := helper.ValidJSONStringEnd(b, p)
+		if kEnd < 0 {
+			return -1, false
+		}
+		p = helper.SkipJSONWS(b, kEnd)
+		if p >= len(b) || b[p] != ':' {
+			return -1, false
+		}
+		vStart := helper.SkipJSONWS(b, p+1)
+		if vStart >= len(b) {
+			return -1, false
+		}
+
+		rawKey := helper.JSONStringValue(b, kStart, kEnd, kEsc)
+		name := rawKey
+		if strings.IndexByte(rawKey, '_') >= 0 {
+			name = geminiCamelCase(rawKey)
+		}
+
+		if seenMap != nil {
+			low := strings.ToLower(name)
+			if _, dup := seenMap[low]; dup {
+				return -1, true
+			}
+			seenMap[low] = struct{}{}
+		} else {
+			for i := 0; i < seenN; i++ {
+				if geminiEqualLower(seenArr[i], name) {
+					return -1, true
+				}
+			}
+			if seenN < len(seenArr) {
+				seenArr[seenN] = name
+				seenN++
+			} else {
+				seenMap = make(map[string]struct{}, 32)
+				for i := 0; i < seenN; i++ {
+					seenMap[strings.ToLower(seenArr[i])] = struct{}{}
+				}
+				seenMap[strings.ToLower(name)] = struct{}{}
+			}
+		}
+
+		var vEnd int
+		if (parent == "functionCall" && name == "args") || (parent == "functionResponse" && name == "response") {
+			vEnd = helper.ValidJSONValueEnd(b, vStart)
+			if vEnd < 0 {
+				return -1, false
+			}
+		} else {
+			if recordAlias && rawKey != name && geminiAliasProtocolKeySet[name] {
+				st.edits = append(st.edits, geminiAliasEdit{from: kStart, to: kEnd, name: name})
+			}
+			childAlias := recordAlias && rawKey != "billing_usage"
+			var amb bool
+			vEnd, amb = validateAndCheckGeminiValue(b, vStart, name, depth+1, childAlias, st)
+			if vEnd < 0 || amb {
+				return -1, amb
+			}
+		}
+
+		if depth == 0 && !st.hasErr && rawKey == "error" {
+			st.hasErr = true
+			st.errStart = vStart
+			st.errEnd = vEnd
+		}
+
+		p = helper.SkipJSONWS(b, vEnd)
+		if p >= len(b) {
+			return -1, false
+		}
+		if b[p] == ',' {
+			p = helper.SkipJSONWS(b, p+1)
+			if p >= len(b) {
+				return -1, false
+			}
+			continue
+		}
+		if b[p] == '}' {
+			return p + 1, false
+		}
+		return -1, false
+	}
+}
+
+func validateAndCheckGeminiArray(b []byte, arrStart int, depth int, recordAlias bool, st *geminiPrepState) (int, bool) {
+	p := helper.SkipJSONWS(b, arrStart+1)
+	if p >= len(b) {
+		return -1, false
+	}
+	if b[p] == ']' {
+		return p + 1, false
+	}
+	for {
+		eEnd, amb := validateAndCheckGeminiValue(b, p, "", depth+1, recordAlias, st)
+		if eEnd < 0 || amb {
+			return -1, amb
+		}
+		p = helper.SkipJSONWS(b, eEnd)
+		if p >= len(b) {
+			return -1, false
+		}
+		if b[p] == ',' {
+			p = helper.SkipJSONWS(b, p+1)
+			if p >= len(b) {
+				return -1, false
+			}
+			continue
+		}
+		if b[p] == ']' {
+			return p + 1, false
+		}
+		return -1, false
+	}
+}
+
 // Normalize only protocol keys before both accounting and conversion. Copy spans
 // of the original document so tool arguments, binary data and billing snapshots
 // retain their original encoding. Ordinary camel-case frames need no copy.
 func prepareGeminiDocument(data []byte) ([]byte, *types.NewAPIError) {
-	root := gjson.ParseBytes(data)
-	var normalized bytes.Buffer
-	start := 0
-	alias := func(k gjson.Result, name string) {
-		if geminiPartKeys[name] == nil && geminiCandidateKeys[name] == nil && geminiUsageKeys[name] == nil {
-			switch name {
-			case "usageMetadata", "promptFeedback", "blockReason", "modelVersion", "responseId", "mimeType", "fileUri", "partialArgs", "willContinue", "jsonPath", "numberValue", "boolValue", "stringValue", "nullValue", "webSearchQueries", "imageSearchQueries", "promptTokensDetails", "candidatesTokensDetails", "toolUsePromptTokensDetails", "tokenCount":
-			default:
-				return
-			}
-		}
-		normalized.Write(data[start:k.Index])
-		normalized.WriteString(strconv.Quote(name))
-		start = k.Index + len(k.Raw)
-	}
-	if !gjson.ValidBytes(data) || !root.IsObject() || ambiguousGeminiFields(root, "", 0, alias) {
+	rootStart := helper.SkipJSONWS(data, 0)
+	if rootStart >= len(data) || data[rootStart] != '{' {
 		return nil, invalidGeminiResponse("invalid or ambiguous Gemini response document")
 	}
-	e := root.Get("error")
-	if !e.Exists() || e.Type == gjson.Null {
-		if start != 0 {
-			normalized.Write(data[start:])
-			data = normalized.Bytes()
+	var st geminiPrepState
+	end, amb := validateAndCheckGeminiObject(data, rootStart, "", 0, true, &st)
+	if amb || end < 0 || helper.SkipJSONWS(data, end) != len(data) {
+		return nil, invalidGeminiResponse("invalid or ambiguous Gemini response document")
+	}
+	if !st.hasErr || helper.IsJSONNull(data, st.errStart, st.errEnd) {
+		if len(st.edits) > 0 {
+			var out []byte
+			out = make([]byte, 0, len(data))
+			pos := 0
+			for _, e := range st.edits {
+				out = append(out, data[pos:e.from]...)
+				out = strconv.AppendQuote(out, e.name)
+				pos = e.to
+			}
+			out = append(out, data[pos:]...)
+			return out, nil
 		}
 		return data, nil
 	}
+	e := gjson.ParseBytes(data[st.errStart:st.errEnd])
 	status := int(e.Get("code").Int())
 	if status < 400 || status > 599 {
 		status = http.StatusBadGateway

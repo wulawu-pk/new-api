@@ -2,7 +2,8 @@ package billingexpr
 
 import (
 	"crypto/sha256"
-	"fmt"
+	"encoding/hex"
+	"unsafe"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -106,6 +107,10 @@ type TieredResult struct {
 
 // ExprHashString returns the SHA-256 hex digest of an expression string.
 func ExprHashString(expr string) string {
-	h := sha256.Sum256([]byte(expr))
-	return fmt.Sprintf("%x", h)
+	var b []byte
+	if len(expr) > 0 {
+		b = unsafe.Slice(unsafe.StringData(expr), len(expr))
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }

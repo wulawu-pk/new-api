@@ -1,10 +1,12 @@
 package model
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
+	"unsafe"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -257,6 +259,259 @@ func normalizeLegacyRejectReason(values map[string]json.RawMessage) bool {
 	return true
 }
 
+const (
+	loSwarHigh = 0x8080808080808080
+	loSwar01   = 0x0101010101010101
+	loSwar20   = 0x2020202020202020
+	loSwarQ    = 0x2222222222222222
+	loSwarBS   = 0x5c5c5c5c5c5c5c5c
+)
+
+func loSkipWS(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '	' || b[i] == '\n' || b[i] == '\r') {
+		i++
+	}
+	return i
+}
+
+func loValidStringEsc(b []byte, i int) (int, bool) {
+	if i >= len(b) || b[i] != '"' {
+		return -1, false
+	}
+	p := i + 1
+	n := len(b)
+	hasEsc := false
+	for p < n {
+		for p+8 <= n {
+			x := binary.LittleEndian.Uint64(b[p:])
+			q := x ^ loSwarQ
+			bs := x ^ loSwarBS
+			if ((x | (x - loSwar20) | ((q - loSwar01) & ^q) | ((bs - loSwar01) & ^bs)) & loSwarHigh) != 0 {
+				break
+			}
+			p += 8
+		}
+		if p >= n {
+			return -1, hasEsc
+		}
+		c := b[p]
+		if c == '"' {
+			return p + 1, hasEsc
+		}
+		if c == '\\' {
+			hasEsc = true
+			p++
+			if p >= n {
+				return -1, true
+			}
+			switch b[p] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				p++
+			case 'u':
+				if p+5 > n {
+					return -1, true
+				}
+				for k := 1; k <= 4; k++ {
+					h := b[p+k]
+					if !((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F')) {
+						return -1, true
+					}
+				}
+				p += 5
+			default:
+				return -1, true
+			}
+			continue
+		}
+		if c < 0x20 {
+			return -1, hasEsc
+		}
+		p++
+	}
+	return -1, hasEsc
+}
+
+func loValidNumber(b []byte, p int) int {
+	n := len(b)
+	if p >= n {
+		return -1
+	}
+	if b[p] == '-' {
+		p++
+		if p >= n {
+			return -1
+		}
+	}
+	if b[p] == '0' {
+		p++
+	} else if b[p] >= '1' && b[p] <= '9' {
+		p++
+		for p < n && b[p] >= '0' && b[p] <= '9' {
+			p++
+		}
+	} else {
+		return -1
+	}
+	if p < n && b[p] == '.' {
+		p++
+		if p >= n || b[p] < '0' || b[p] > '9' {
+			return -1
+		}
+		p++
+		for p < n && b[p] >= '0' && b[p] <= '9' {
+			p++
+		}
+	}
+	if p < n && (b[p] == 'e' || b[p] == 'E') {
+		p++
+		if p < n && (b[p] == '+' || b[p] == '-') {
+			p++
+		}
+		if p >= n || b[p] < '0' || b[p] > '9' {
+			return -1
+		}
+		p++
+		for p < n && b[p] >= '0' && b[p] <= '9' {
+			p++
+		}
+	}
+	return p
+}
+
+func loValidValue(b []byte, p, depth int) int {
+	if p >= len(b) || depth > 512 {
+		return -1
+	}
+	switch b[p] {
+	case '{':
+		p = loSkipWS(b, p+1)
+		if p >= len(b) {
+			return -1
+		}
+		if b[p] == '}' {
+			return p + 1
+		}
+		for {
+			if b[p] != '"' {
+				return -1
+			}
+			p, _ = loValidStringEsc(b, p)
+			if p < 0 {
+				return -1
+			}
+			p = loSkipWS(b, p)
+			if p >= len(b) || b[p] != ':' {
+				return -1
+			}
+			p = loSkipWS(b, p+1)
+			p = loValidValue(b, p, depth+1)
+			if p < 0 {
+				return -1
+			}
+			p = loSkipWS(b, p)
+			if p >= len(b) {
+				return -1
+			}
+			if b[p] == ',' {
+				p = loSkipWS(b, p+1)
+				if p >= len(b) {
+					return -1
+				}
+				continue
+			}
+			if b[p] == '}' {
+				return p + 1
+			}
+			return -1
+		}
+	case '[':
+		p = loSkipWS(b, p+1)
+		if p >= len(b) {
+			return -1
+		}
+		if b[p] == ']' {
+			return p + 1
+		}
+		for {
+			p = loValidValue(b, p, depth+1)
+			if p < 0 {
+				return -1
+			}
+			p = loSkipWS(b, p)
+			if p >= len(b) {
+				return -1
+			}
+			if b[p] == ',' {
+				p = loSkipWS(b, p+1)
+				if p >= len(b) {
+					return -1
+				}
+				continue
+			}
+			if b[p] == ']' {
+				return p + 1
+			}
+			return -1
+		}
+	case '"':
+		end, _ := loValidStringEsc(b, p)
+		return end
+	case 't':
+		if p+4 <= len(b) && b[p+1] == 'r' && b[p+2] == 'u' && b[p+3] == 'e' {
+			return p + 4
+		}
+		return -1
+	case 'f':
+		if p+5 <= len(b) && b[p+1] == 'a' && b[p+2] == 'l' && b[p+3] == 's' && b[p+4] == 'e' {
+			return p + 5
+		}
+		return -1
+	case 'n':
+		if p+4 <= len(b) && b[p+1] == 'u' && b[p+2] == 'l' && b[p+3] == 'l' {
+			return p + 4
+		}
+		return -1
+	default:
+		return loValidNumber(b, p)
+	}
+}
+
+func isUserDroppedLogOtherKey(key string) bool {
+	switch key {
+	case logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey,
+		"channel_id", "channel_name", "channel_type", "reject_reason",
+		"violation_fee_marker", "upstream_error_type", "upstream_error_code",
+		"expr_b64", "request_rules", "response_model":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPublicStreamStatusKey(key string) bool {
+	switch key {
+	case "status", "end_reason", "response_status", "error_count", "received_frames", "sent_frames":
+		return true
+	default:
+		return false
+	}
+}
+
+func loKeyBit(key string) uint64 {
+	var h uint32 = 2166136261
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= 16777619
+	}
+	return 1 << (h & 63)
+}
+
+type loSpan struct {
+	kStart, kEnd int
+	vStart, vEnd int
+	isStream     bool
+}
+
 // formatLogOtherJSON applies the role projection while keeping untouched JSON
 // values as RawMessage. This preserves integers larger than JavaScript's safe
 // range instead of round-tripping them through float64.
@@ -264,7 +519,244 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 	if value == "" {
 		return ""
 	}
+	if out, ok := formatLogOtherJSONFast(value, visibility); ok {
+		return out
+	}
+	return formatLogOtherJSONSlow(value, visibility)
+}
 
+func formatLogOtherJSONFast(value string, visibility logOtherVisibility) (string, bool) {
+	b := unsafe.Slice(unsafe.StringData(value), len(value))
+	p := loSkipWS(b, 0)
+	if p >= len(b) {
+		return "", false
+	}
+	if b[p] == 'n' {
+		if p+4 <= len(b) && b[p+1] == 'u' && b[p+2] == 'l' && b[p+3] == 'l' && loSkipWS(b, p+4) == len(b) {
+			return value, true
+		}
+		return "", false
+	}
+	if b[p] != '{' {
+		return "", false
+	}
+	if visibility != logOtherVisibilityUser {
+		if !strings.Contains(value, "reject_reason") && !strings.Contains(value, `\u`) &&
+			(visibility == logOtherVisibilityRoot || !strings.Contains(value, logOtherRootInfoKey)) {
+			end := loValidValue(b, p, 0)
+			if end >= 0 && loSkipWS(b, end) == len(b) {
+				return value, true
+			}
+			return "", false
+		}
+	}
+	p = loSkipWS(b, p+1)
+	if p >= len(b) {
+		return "", false
+	}
+	if b[p] == '}' {
+		if loSkipWS(b, p+1) == len(b) {
+			return value, true
+		}
+		return "", false
+	}
+
+	var spanBuf [32]loSpan
+	spans := spanBuf[:0]
+	var bloom uint64
+	changed := false
+	streamFiltered := false
+	var streamSpansBuf [8]loSpan
+	streamSpans := streamSpansBuf[:0]
+
+	for {
+		if b[p] != '"' {
+			return "", false
+		}
+		kStart := p
+		kEnd, kEsc := loValidStringEsc(b, p)
+		if kEnd < 0 || kEsc {
+			return "", false
+		}
+		p = loSkipWS(b, kEnd)
+		if p >= len(b) || b[p] != ':' {
+			return "", false
+		}
+		vStart := loSkipWS(b, p+1)
+		if vStart >= len(b) {
+			return "", false
+		}
+
+		key := value[kStart+1 : kEnd-1]
+		bit := loKeyBit(key)
+		if bloom&bit != 0 {
+			for _, s := range spans {
+				if value[s.kStart+1:s.kEnd-1] == key {
+					return "", false
+				}
+			}
+		}
+		bloom |= bit
+
+		var vEnd int
+		keep := true
+		isStream := false
+
+		if visibility == logOtherVisibilityUser {
+			switch key {
+			case "violation_fee":
+				return "", false
+			case "stream_status":
+				changed = true
+				if b[vStart] == '{' {
+					sp := loSkipWS(b, vStart+1)
+					if sp >= len(b) {
+						return "", false
+					}
+					if b[sp] == '}' {
+						vEnd = sp + 1
+						isStream = true
+					} else {
+						var sBloom uint64
+						sClean := true
+						for {
+							if b[sp] != '"' {
+								return "", false
+							}
+							skStart := sp
+							skEnd, skEsc := loValidStringEsc(b, sp)
+							if skEnd < 0 || skEsc {
+								return "", false
+							}
+							sp = loSkipWS(b, skEnd)
+							if sp >= len(b) || b[sp] != ':' {
+								return "", false
+							}
+							svStart := loSkipWS(b, sp+1)
+							svEnd := loValidValue(b, svStart, 1)
+							if svEnd < 0 {
+								return "", false
+							}
+							sKey := value[skStart+1 : skEnd-1]
+							sBit := loKeyBit(sKey)
+							if sBloom&sBit != 0 {
+								return "", false
+							}
+							sBloom |= sBit
+							if isPublicStreamStatusKey(sKey) {
+								streamSpans = append(streamSpans, loSpan{kStart: skStart, kEnd: skEnd, vStart: svStart, vEnd: svEnd})
+							} else {
+								sClean = false
+							}
+							sp = loSkipWS(b, svEnd)
+							if sp >= len(b) {
+								return "", false
+							}
+							if b[sp] == ',' {
+								sp = loSkipWS(b, sp+1)
+								if sp >= len(b) {
+									return "", false
+								}
+								continue
+							}
+							if b[sp] == '}' {
+								vEnd = sp + 1
+								break
+							}
+							return "", false
+						}
+						isStream = !sClean
+						streamFiltered = !sClean
+					}
+				} else {
+					vEnd = loValidValue(b, vStart, 1)
+					if vEnd < 0 {
+						return "", false
+					}
+					keep = false
+				}
+			default:
+				vEnd = loValidValue(b, vStart, 1)
+				if vEnd < 0 {
+					return "", false
+				}
+				if isUserDroppedLogOtherKey(key) {
+					keep = false
+					changed = true
+				}
+			}
+		} else {
+			if key == "reject_reason" {
+				return "", false
+			}
+			vEnd = loValidValue(b, vStart, 1)
+			if vEnd < 0 {
+				return "", false
+			}
+			if visibility == logOtherVisibilityAdmin && key == logOtherRootInfoKey {
+				keep = false
+				changed = true
+			}
+		}
+
+		if keep {
+			spans = append(spans, loSpan{kStart: kStart, kEnd: kEnd, vStart: vStart, vEnd: vEnd, isStream: isStream})
+		}
+
+		p = loSkipWS(b, vEnd)
+		if p >= len(b) {
+			return "", false
+		}
+		if b[p] == ',' {
+			p = loSkipWS(b, p+1)
+			if p >= len(b) {
+				return "", false
+			}
+			continue
+		}
+		if b[p] == '}' {
+			if loSkipWS(b, p+1) != len(b) {
+				return "", false
+			}
+			break
+		}
+		return "", false
+	}
+
+	if !changed {
+		return value, true
+	}
+	out := make([]byte, 0, len(value))
+	out = append(out, '{')
+	for i, s := range spans {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, value[s.kStart:s.kEnd]...)
+		out = append(out, ':')
+		if s.isStream && streamFiltered {
+			out = append(out, '{')
+			for j, ss := range streamSpans {
+				if j > 0 {
+					out = append(out, ',')
+				}
+				out = append(out, value[ss.kStart:ss.kEnd]...)
+				out = append(out, ':')
+				out = append(out, value[ss.vStart:ss.vEnd]...)
+			}
+			out = append(out, '}')
+		} else {
+			out = append(out, value[s.vStart:s.vEnd]...)
+		}
+	}
+	out = append(out, '}')
+	return unsafe.String(unsafe.SliceData(out), len(out)), true
+}
+
+func formatLogOtherJSONSlow(value string, visibility logOtherVisibility) string {
+	if value == "" {
+		return ""
+	}
 	var values map[string]json.RawMessage
 	if err := common.UnmarshalJsonStr(value, &values); err != nil {
 		if visibility == logOtherVisibilityRoot {
