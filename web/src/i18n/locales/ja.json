@@ -2281,6 +2281,7 @@
     "End-user identifier for abuse monitoring": "悪用検知用のエンドユーザー識別子",
     "Endpoint": "エンドポイント",
     "UserAgent": "User-Agent",
+    "Upstream original error": "上流の元のエラー",
     "Endpoint config": "エンドポイント設定",
     "Endpoint Configuration": "エンドポイント設定",
     "Endpoint Type": "エンドポイントタイプ",

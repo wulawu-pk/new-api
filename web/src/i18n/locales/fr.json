@@ -2281,6 +2281,7 @@
     "End-user identifier for abuse monitoring": "Identifiant d'utilisateur final pour la surveillance des abus",
     "Endpoint": "Point d'accès",
     "UserAgent": "User-Agent",
+    "Upstream original error": "Erreur d'origine en amont",
     "Endpoint config": "Configuration de l'endpoint",
     "Endpoint Configuration": "Configuration du point de terminaison",
     "Endpoint Type": "Type de point de terminaison",

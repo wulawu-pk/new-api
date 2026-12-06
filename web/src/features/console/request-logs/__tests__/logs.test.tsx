@@ -382,6 +382,30 @@ describe('billing basis in the detail', () => {
     expect(within(detail).queryByText('UserAgent')).not.toBeInTheDocument()
   })
 
+  it('leaves the upstream error out of a customer’s own view', async () => {
+    const detail = await openDetail(
+      {
+        admin_info: { upstream_error: 'status_code=502, raw upstream text' },
+      },
+      {
+        model_name: 'gpt-6-astra',
+        group: 'gpt-pro',
+        type: 5,
+        quota: 0,
+        content: 'status_code=502, 服务暂时不可用，请稍后再试',
+      }
+    )
+    expect(
+      within(detail).getByText('status_code=502, 服务暂时不可用，请稍后再试')
+    ).toBeInTheDocument()
+    expect(
+      within(detail).queryByText('Upstream original error')
+    ).not.toBeInTheDocument()
+    expect(
+      within(detail).queryByText('status_code=502, raw upstream text')
+    ).not.toBeInTheDocument()
+  })
+
   it('leaves the endpoint out when the log did not record one', async () => {
     const detail = await openDetail(
       { billing_mode: 'ratio', group_ratio: 0.5, user_group_ratio: -1 },
@@ -639,6 +663,62 @@ describe('console logs page for admins', () => {
     expect(
       within(detail).getByText('claude-cli/2.1.98 (external, cli)')
     ).toBeInTheDocument()
+  })
+
+  it('shows an admin the upstream’s own error text under the neutral one', async () => {
+    vi.mocked(logsApi.getAllLogs).mockResolvedValue(
+      PAGE(
+        [
+          log({
+            type: 5,
+            quota: 0,
+            content: 'status_code=502, 服务暂时不可用，请稍后再试',
+            other: JSON.stringify({
+              admin_info: {
+                upstream_error:
+                  'status_code=502, The request could not be completed.',
+              },
+            }),
+          }),
+        ],
+        1
+      )
+    )
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+    const row = (await screen.findByText('gpt-6-astra')).closest(
+      'tr'
+    ) as HTMLElement
+    await user.click(row)
+    const detail = row.nextElementSibling as HTMLElement
+    expect(
+      within(detail).getByText('status_code=502, 服务暂时不可用，请稍后再试')
+    ).toBeInTheDocument()
+    expect(
+      within(detail).getByText('Upstream original error')
+    ).toBeInTheDocument()
+    expect(
+      within(detail).getByText(
+        'status_code=502, The request could not be completed.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('an admin sees no upstream line when the log kept none', async () => {
+    vi.mocked(logsApi.getAllLogs).mockResolvedValue(
+      PAGE([log({ type: 5, quota: 0, content: '余额不足', other: '{}' })], 1)
+    )
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+    const row = (await screen.findByText('gpt-6-astra')).closest(
+      'tr'
+    ) as HTMLElement
+    await user.click(row)
+    const detail = row.nextElementSibling as HTMLElement
+    expect(within(detail).getByText('余额不足')).toBeInTheDocument()
+    expect(
+      within(detail).queryByText('Upstream original error')
+    ).not.toBeInTheDocument()
   })
 
   it('an admin lists every user’s top-ups with source, credit and payment', async () => {

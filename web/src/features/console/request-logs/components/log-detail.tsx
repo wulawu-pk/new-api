@@ -33,7 +33,8 @@ function usd(value: number): string {
 /**
  * Billing breakdown shown when a log row is expanded. `showChannel` (the
  * admin all-users view) adds the diagnostics that stay admin-only: the client's
- * User-Agent and the channel that served the request.
+ * User-Agent, the channel that served the request and, on failures, the
+ * upstream's own error text behind the neutral message.
  */
 export function LogDetail(props: {
   row: ConsoleLogRow
@@ -198,6 +199,12 @@ export function LogDetail(props: {
         <p className='text-t-fg2 mt-2 text-[13px] leading-[1.7] break-words'>
           <span className='text-t-warn font-mono'>! </span>
           {row.content}
+        </p>
+      )}
+      {props.showChannel && row.isError && row.upstreamError && (
+        <p className='text-t-dim mt-1 text-[13px] leading-[1.7] break-words'>
+          <b className='text-xs font-medium'>{t('Upstream original error')}</b>{' '}
+          <span className='text-t-fg2 font-mono'>{row.upstreamError}</span>
         </p>
       )}
     </div>

@@ -2281,6 +2281,7 @@
     "End-user identifier for abuse monitoring": "Идентификатор конечного пользователя для мониторинга злоупотреблений",
     "Endpoint": "Точка доступа",
     "UserAgent": "User-Agent",
+    "Upstream original error": "Исходная ошибка поставщика",
     "Endpoint config": "Конфигурация конечной точки",
     "Endpoint Configuration": "Конфигурация конечной точки",
     "Endpoint Type": "Тип конечной точки",

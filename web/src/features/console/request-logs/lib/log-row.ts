@@ -71,6 +71,12 @@ export type ConsoleLogRow = {
   reasoningEffort: string
   /** Client that sent the request, from its User-Agent header; '' when unknown. */
   userAgent: string
+  /**
+   * The upstream's own error text behind the neutral one in `content`; ''
+   * when none was kept. Backend writes it to admin_info, so only the admin
+   * all-users view carries it.
+   */
+  upstreamError: string
   other: LogOtherData | null
 }
 
@@ -119,6 +125,10 @@ export function toConsoleLogRow(log: UsageLog): ConsoleLogRow {
     userAgent:
       typeof other?.admin_info?.user_agent === 'string'
         ? other.admin_info.user_agent.trim()
+        : '',
+    upstreamError:
+      typeof other?.admin_info?.upstream_error === 'string'
+        ? other.admin_info.upstream_error.trim()
         : '',
     other,
   }
