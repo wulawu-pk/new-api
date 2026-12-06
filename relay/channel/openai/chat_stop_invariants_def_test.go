@@ -43,11 +43,9 @@ func TestDomainE2_ChatStopFilter_SharedHitCorruptsOtherChoice(t *testing.T) {
 		}
 	}
 
-	// Expected for choice 1: "B1B2345". Actual: "" (100% wiped due to shared f.hit!).
-	if choice1Got == "B1B2345" {
-		t.Fatalf("expected counterexample truncation of choice 1, but got full text %q", choice1Got)
+	if choice1Got != "B1B2345" {
+		t.Fatalf("choice 1: got %q, want B1B2345", choice1Got)
 	}
-	t.Logf("CONFIRMED E2 COUNTEREXAMPLE: choice 0 hit 'END' -> choice 1 expected 'B1B2345' but got %q (f.hit=%v)", choice1Got, f.hit)
 }
 
 // Repro E3: relay/channel/openai/chat_stop.go:95-96, 113
@@ -63,10 +61,21 @@ func TestDomainE3_ChatStopFilter_ArrayPosVsChoiceIndexContamination(t *testing.T
 	// Frame 2: choice 1 starts with "ND world" (no stop in choice 1!)
 	f2 := f.FilterChunk(`{"choices":[{"index":1,"delta":{"content":"ND world"}}]}`)
 
-	if !f.hit {
-		t.Fatalf("expected counterexample phantom cross-choice hit (choice 0 'E' + choice 1 'ND' = 'END'), f1=%s f2=%s", f1, f2)
+	f2 = f.InjectTail(f2)
+	var final struct {
+		Choices []struct {
+			Index int `json:"index"`
+			Delta struct {
+				Content string `json:"content"`
+			} `json:"delta"`
+		} `json:"choices"`
 	}
-	t.Logf("CONFIRMED E3 COUNTEREXAMPLE: choice 0 ('hello E') + choice 1 ('ND world') aliased into f.bufs[0] -> phantom stop hit! f1=%s f2=%s", f1, f2)
+	if err := json.Unmarshal([]byte(f2), &final); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.hits) != 0 || len(final.Choices) != 2 || final.Choices[0].Index != 1 || final.Choices[0].Delta.Content != "ND world" || final.Choices[1].Index != 0 || mustContent(t, f1)+final.Choices[1].Delta.Content != "hello E" {
+		t.Fatalf("interleaved choice output: %s / %s", f1, f2)
+	}
 }
 
 // Repro E4: relay/channel/openai/chat_stop.go:134-160 & relay-openai.go:130-158
@@ -81,17 +90,13 @@ func TestDomainE4_ChatStopFilter_InjectTailOverwritesLastChunkContent(t *testing
 
 	// Simulate relay-openai.go:130-158 on a 1-frame stream containing "hello" (no stop word).
 	frame := `{"choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}`
-	lastStreamData := f.FilterChunk(frame) // sets delta.content = "hel", buffers "lo"
-	lastStreamData = f.InjectTail(lastStreamData) // overwrites delta.content = "lo"!
+	lastStreamData := f.FilterChunk(frame)        // sets delta.content = "hel", buffers "lo"
+	lastStreamData = f.InjectTail(lastStreamData) // appends "lo" to "hel"
 
 	got := mustContent(t, lastStreamData)
-	if got == "hello" {
-		t.Fatalf("expected counterexample content loss, but got full content %q", got)
+	if got != "hello" {
+		t.Fatalf("got %q, want complete final content", got)
 	}
-	if got != "lo" {
-		t.Fatalf("expected overwritten tail 'lo', got %q (raw=%s)", got, lastStreamData)
-	}
-	t.Logf("CONFIRMED E4 COUNTEREXAMPLE: upstream content='hello' (no stop) -> client received %q ('hel' permanently lost!)", got)
 }
 
 // Verification E5 (Model Artifact): relay/common/relay_info.go:85-119

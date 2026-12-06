@@ -324,11 +324,8 @@ func claudeCollectMembers(b []byte, objStart int, fs claudeFieldSet, where strin
 			}
 		} else if seen&bit != 0 {
 			clean = false
-			for i := range dst {
-				if dst[i].bit == bit {
-					dst[i] = claudeSpan{kStart: kStart, kEnd: kEnd, vStart: vStart, vEnd: vEnd, kEsc: kEsc, bit: bit}
-					break
-				}
+			if audit != nil {
+				audit.AddDroppedField(where + key)
 			}
 		} else {
 			seen |= bit
@@ -912,11 +909,8 @@ func claudeAppendMessageObject(dst, b []byte, objStart int, opts ClaudeProjectOp
 					audit.AddDroppedField(key)
 				}
 			} else if seen&bit != 0 {
-				for i := range spans {
-					if spans[i].bit == bit {
-						spans[i] = claudeSpan{kStart: kStart, kEnd: kEnd, vStart: vStart, vEnd: vEnd, kEsc: kEsc, bit: bit}
-						break
-					}
+				if audit != nil {
+					audit.AddDroppedField(key)
 				}
 			} else {
 				seen |= bit

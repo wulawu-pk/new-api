@@ -34,6 +34,9 @@ func ComputeTieredQuotaWithRequest(snap *BillingSnapshot, params TokenParams, re
 		return TieredResult{}, err
 	}
 
+	if cost < 0 || snap.QuotaPerUnit < 0 || snap.GroupRatio < 0 {
+		return TieredResult{}, fmt.Errorf("negative tiered settlement: cost=%g quota_per_unit=%g group_ratio=%g", cost, snap.QuotaPerUnit, snap.GroupRatio)
+	}
 	quotaBeforeGroup := quotaConversion(cost, snap)
 	afterGroup, clamp := common.QuotaRoundChecked(quotaBeforeGroup * snap.GroupRatio)
 	crossed := trace.MatchedTier != snap.EstimatedTier

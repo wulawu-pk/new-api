@@ -32,7 +32,7 @@ func TestClaudePerfEquivalenceBoundaries(t *testing.T) {
 		dupFrame := []byte(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a","text":"b","priv\u0061te":1}}`)
 		out, ok := ProjectClaudeStreamFrame(dupFrame, ClaudeProjectOptions{}, audit, plan)
 		require.True(t, ok)
-		assert.JSONEq(t, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"b"}}`, string(out))
+		assert.JSONEq(t, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a"}}`, string(out))
 		assert.Contains(t, audit.Map()["dropped_fields"], "delta.text_delta.private")
 	})
 

@@ -38,9 +38,8 @@ type TopUp struct {
 // (strconv.FormatInt), amount-priced orders send the stored payMoney with
 // strconv.FormatFloat(..., 'f', 2, 64).
 func (topUp *TopUp) epayExpectedMoney() (decimal.Decimal, error) {
-	if topUp.CreditQuota > 0 {
-		return decimal.NewFromFloat(topUp.Money), nil
-	}
+	// Both paths compare decimals: a whole coin amount equals its two-decimal
+	// representation. CreditQuota is an accounting snapshot, not a price format.
 	return decimal.NewFromString(strconv.FormatFloat(topUp.Money, 'f', 2, 64))
 }
 
@@ -533,6 +532,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 
 	var userId int
 	var quotaToAdd int
+	var alreadyDone bool
 	var payMoney float64
 	var paymentMethod string
 
@@ -545,6 +545,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 
 		// 幂等处理：已成功直接返回
 		if topUp.Status == common.TopUpStatusSuccess {
+			alreadyDone = true
 			return nil
 		}
 
@@ -561,6 +562,8 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
 				decimal.NewFromFloat(topUp.Money).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
 			)
+		} else if topUp.PaymentProvider == PaymentProviderCreem || topUp.PaymentMethod == PaymentMethodCreem {
+			quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(decimal.NewFromInt(topUp.Amount))
 		} else {
 			quotaToAdd, quotaErr = topUp.epayCreditQuota()
 		}
@@ -590,6 +593,9 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		return err
 	}
 
+	if alreadyDone {
+		return nil
+	}
 	// 事务外记录日志，避免阻塞
 	syncCreditUserQuotaCache(userId, quotaToAdd, common.LogText("manual topup"))
 	RecordTopupLog(userId, common.NewMessage("Administrator completed the order, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", payMoney)}), callerIp, paymentMethod, "admin")

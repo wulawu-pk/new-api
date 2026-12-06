@@ -23,7 +23,7 @@ func TestCompatibleChatUsage(t *testing.T) {
 		{`{"usage":{` + deepSeek + `,"cost":2}}`, `{"usage":{` + deepSeek + `}}`},
 		{`{"usage":{"total_tokens":9007199254740993,"prompt_tokens_details":{"audio_tokens":1e2,"x":0}}}`, `{"usage":{"total_tokens":9007199254740993,"prompt_tokens_details":{"audio_tokens":1e2}}}`},
 		{`{"usage":{"prompt_tokens_details":{"cached_tokens":3,"cache_write_tokens":4,"cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":3},"cache_creation_input_tokens":4,"cached_creation_tokens":4},"prompt_cache_hit_tokens":3,"prompt_cache_miss_tokens":4}}`, `{"usage":{"prompt_tokens_details":{"cached_tokens":3},"prompt_cache_hit_tokens":3,"prompt_cache_miss_tokens":4}}`},
-		{`{"usage":null,"us\u0061ge":{"private":3}}`, `{"usage":null,"us\u0061ge":{}}`},
+		{`{"usage":null,"us\u0061ge":{"private":3}}`, `{"usage":null}`},
 	} {
 		require.Equal(t, tc.want, string(SanitizeCompatibleChatUsage([]byte(tc.in), nil)))
 	}

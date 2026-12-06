@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
-	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -85,10 +85,10 @@ func TestChatStopFilterStreamSplit(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(out), &parsed))
 		got += parsed.Choices[0].Delta.Content
 		if i == 1 {
-			assert.False(t, f.hit, "停止词还没到齐")
+			assert.False(t, f.hits[0], "停止词还没到齐")
 		}
 		if i == 2 {
-			assert.True(t, f.hit, "这一块应该命中")
+			assert.True(t, f.hits[0], "这一块应该命中")
 		}
 	}
 	assert.Equal(t, "AAA\n", got)
@@ -115,7 +115,7 @@ func TestChatStopFilterNoHitFlushTail(t *testing.T) {
 	f2 := newChatStopFilter(stopTestInfo([]string{"END"}))
 	f2.FilterChunk(`{"choices":[{"index":0,"delta":{"content":"abc EN"}}]}`)
 	f2.FilterChunk(`{"choices":[{"index":0,"delta":{"content":"D tail"}}]}`)
-	assert.True(t, f2.hit)
+	assert.True(t, f2.hits[0])
 	assert.Equal(t, `{"choices":[{"index":0,"delta":{"content":"ZZZ"}}]}`, f2.InjectTail(`{"choices":[{"index":0,"delta":{"content":"ZZZ"}}]}`))
 }
 
@@ -126,7 +126,7 @@ func TestChatStopFilterInjectTailIntoUsageOnlyFrame(t *testing.T) {
 	var parsed struct {
 		ID      string `json:"id"`
 		Choices []struct {
-			Index int `json:"index"`
+			Index int                      `json:"index"`
 			Delta struct{ Content string } `json:"delta"`
 		} `json:"choices"`
 	}

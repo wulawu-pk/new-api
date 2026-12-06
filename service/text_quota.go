@@ -66,6 +66,7 @@ type textQuotaSummary struct {
 	ToolSurchargeItems     []ToolSurchargeItem
 	ToolCallSurchargeQuota decimal.Decimal
 	FixedPriceBilling      bool
+	TieredBillable         bool
 }
 
 // hasBillableUsage reports whether this request should incur any charge.
@@ -74,7 +75,7 @@ type textQuotaSummary struct {
 // surcharge (e.g. /v1/alpha/search returns no usage but bills one web_search
 // call), so token count alone is not sufficient to decide.
 func (s *textQuotaSummary) hasBillableUsage() bool {
-	return s.FixedPriceBilling || s.TotalTokens > 0 ||
+	return s.TieredBillable || s.FixedPriceBilling || s.TotalTokens > 0 ||
 		(s.IsClaudeUsageSemantic && (s.CacheTokens > 0 || s.CacheCreationTokens > 0 ||
 			s.CacheCreationTokens5m > 0 || s.CacheCreationTokens1h > 0)) ||
 		!s.ToolCallSurchargeQuota.IsZero()
@@ -198,6 +199,12 @@ func noteQuotaClamp(relayInfo *relaycommon.RelayInfo, clamp *common.QuotaClamp) 
 	}
 }
 
+func (s *textQuotaSummary) applyTieredSettlement(info *relaycommon.RelayInfo, quota int, result *billingexpr.TieredResult) {
+	s.Quota = composeTieredTextQuota(info, *s, quota, result)
+	s.TieredBillable = result != nil && quota > 0
+	s.FixedPriceBilling = isFixedPriceSettlement(info, result)
+}
+
 func composeTieredTextQuota(relayInfo *relaycommon.RelayInfo, summary textQuotaSummary, tieredQuota int, tieredResult *billingexpr.TieredResult) int {
 	if summary.ToolCallSurchargeQuota.IsZero() {
 		return tieredQuota
@@ -209,6 +216,9 @@ func composeTieredTextQuota(relayInfo *relaycommon.RelayInfo, summary textQuotaS
 				Mul(decimal.NewFromFloat(snap.GroupRatio)).
 				Add(summary.ToolCallSurchargeQuota))
 			noteQuotaClamp(relayInfo, clamp)
+			if quota == 0 && tieredQuota > 0 && summary.ToolCallSurchargeQuota.IsPositive() {
+				return 1
+			}
 			return quota
 		}
 	}
@@ -430,8 +440,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		if tieredOk {
 			tieredBillingApplied = true
 			tieredResult = tieredRes
-			summary.Quota = composeTieredTextQuota(relayInfo, summary, tieredQuota, tieredRes)
-			summary.FixedPriceBilling = isFixedPriceSettlement(relayInfo, tieredRes)
+			summary.applyTieredSettlement(relayInfo, tieredQuota, tieredRes)
 			if summary.FixedPriceBilling {
 				summary.AudioInputPrice = 0
 			}

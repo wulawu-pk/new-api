@@ -24,12 +24,9 @@ func TestDomainD1_SanitizeCompatibleChatUsage_DuplicateNestedKeyBypass(t *testin
 		dropped = append(dropped, name)
 	})
 
-	// Confirm the bug exists in current implementation:
-	// 1. drop callback was never called
-	if len(dropped) != 0 {
-		t.Fatalf("expected drop callback not to be invoked (repro precondition), got %v", dropped)
+	if len(dropped) == 0 {
+		t.Fatal("expected duplicate usage member to be dropped")
 	}
-	// 2. Last-key-wins parser (Go encoding/json) observes the leaked secret key!
 	var parsed struct {
 		Usage struct {
 			PromptTokensDetails map[string]any `json:"prompt_tokens_details"`
@@ -38,11 +35,9 @@ func TestDomainD1_SanitizeCompatibleChatUsage_DuplicateNestedKeyBypass(t *testin
 	if err := json.Unmarshal(out, &parsed); err != nil {
 		t.Fatalf("unmarshal sanitized output failed: %v", err)
 	}
-	leaked, exists := parsed.Usage.PromptTokensDetails["upstream_secret"]
-	if !exists || leaked != "LEAK" {
-		t.Fatalf("expected counterexample leak of upstream_secret='LEAK', got exists=%v val=%v out=%s", exists, leaked, string(out))
+	if _, exists := parsed.Usage.PromptTokensDetails["upstream_secret"]; exists || parsed.Usage.PromptTokensDetails["cached_tokens"] != float64(5) {
+		t.Fatalf("unexpected sanitized details: %s", out)
 	}
-	t.Logf("CONFIRMED D1 COUNTEREXAMPLE: SanitizeCompatibleChatUsage returned %s; last-key-wins parser sees upstream_secret=%v", string(out), leaked)
 }
 
 // Verification D3 (Model Artifact): relay/helper/claude_message_id.go:23-35,48
@@ -93,15 +88,10 @@ func TestDomainD6_ClaudeUsageForClient_DuplicateTypeRoutingBypass(t *testing.T) 
 	if err := json.Unmarshal(out, &decoded); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
-	if decoded.Type != "message_start" {
-		t.Fatalf("expected last-key-wins type=message_start, got %q", decoded.Type)
+	if decoded.Type != "other" || decoded.Message.ID != "msg_upstream_9" || decoded.Message.Usage["input_tokens"] != float64(1) {
+		t.Fatalf("unexpected normalized frame: %s", out)
 	}
-	if decoded.Message.ID != "resp_upstream_9" {
-		t.Fatalf("expected bypassed message.id='resp_upstream_9', got %q", decoded.Message.ID)
+	if _, exists := decoded.Message.Usage["upstream_secret"]; exists {
+		t.Fatalf("unexpected usage member: %s", out)
 	}
-	if decoded.Message.Usage["upstream_secret"] != "LEAK" {
-		t.Fatalf("expected leaked message.usage.upstream_secret='LEAK', got %v", decoded.Message.Usage)
-	}
-	t.Logf("CONFIRMED D6 COUNTEREXAMPLE: ClaudeUsageForClient returned %s; last-key-wins client sees type=%q, message.id=%q, message.usage.upstream_secret=%v",
-		string(out), decoded.Type, decoded.Message.ID, decoded.Message.Usage["upstream_secret"])
 }
