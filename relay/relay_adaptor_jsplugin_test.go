@@ -3,37 +3,14 @@ package relay
 import (
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
-	jspluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestGetTaskAdaptorMapsMigratedPlatformsToFactoryPlugins(t *testing.T) {
-	platforms := []constant.TaskPlatform{
-		constant.TaskPlatformSuno,
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAli)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeDoubaoVideo)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVolcEngine)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeGemini)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeMiniMax)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeJimeng)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeKling)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVidu)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSora)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeOpenAI)),
-		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVertexAi)),
-	}
-	for _, platform := range platforms {
-		_, isJS := GetTaskAdaptor(platform).(*jspluginadaptor.TaskAdaptor)
-		assert.True(t, isJS, "platform %s should use its factory plugin", platform)
-	}
-}
 
 func TestGetTaskAdaptorUsesPlatformAsThirdPartyPluginKey(t *testing.T) {
 	t.Cleanup(func() {
@@ -78,21 +55,3 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	assert.Equal(t, "Pinned Generation", adaptor.GetChannelName())
 }
 
-func TestGetTaskAdaptorForRequestPinsLegacyMappedPlugin(t *testing.T) {
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos/video_1/remix", nil)
-	legacyPlatform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSora))
-
-	platform, adaptor := getTaskAdaptorForRequest(c, legacyPlatform)
-
-	require.NotNil(t, adaptor)
-	assert.Equal(t, legacyPlatform, platform)
-	pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedPlugin)
-	require.True(t, exists)
-	pinned, ok := pinnedValue.(pluginruntime.PinnedPlugin)
-	require.True(t, ok)
-	require.NotNil(t, pinned.Generation)
-	require.NotNil(t, pinned.Plugin)
-	assert.Equal(t, "sora", pinned.Plugin.Meta.Key)
-	assert.Same(t, pinned.Generation, pluginruntime.DefaultRegistry.Generation())
-}

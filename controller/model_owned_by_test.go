@@ -25,14 +25,14 @@ func TestChannelOwnerNameUsesAdaptorChannelName(t *testing.T) {
 			expected:    "openai",
 		},
 		{
-			name:        "codex",
-			channelType: constant.ChannelTypeCodex,
-			expected:    "codex",
+			name:        "claude",
+			channelType: constant.ChannelTypeAnthropic,
+			expected:    "claude",
 		},
 		{
-			name:        "openrouter",
-			channelType: constant.ChannelTypeOpenRouter,
-			expected:    "openrouter",
+			name:        "gemini",
+			channelType: constant.ChannelTypeGemini,
+			expected:    "google gemini",
 		},
 		{
 			name:        "azure fallback",

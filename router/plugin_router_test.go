@@ -15,14 +15,11 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
-	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func TestPluginDispatcherMissFallsThroughWithoutLeakingInnerResponse(t *testing.T) {
@@ -722,62 +719,6 @@ func TestProductionPluginRoutePipelineRequiresTokenAuth(t *testing.T) {
 
 	assert.NotEqual(t, http.StatusNotImplemented, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), "error")
-}
-
-func TestProductionPluginNativeQueryTraversesInnerRouter(t *testing.T) {
-	previousDB := model.DB
-	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, database.AutoMigrate(&model.Task{}))
-	model.DB = database
-	t.Cleanup(func() { model.DB = previousDB })
-	require.NoError(t, database.Create(&model.Task{
-		TaskID:    "task_native_router",
-		Platform:  constant.TaskPlatform("kling"),
-		UserId:    91,
-		Status:    model.TaskStatusSuccess,
-		Progress:  "100%",
-		ChannelId: 17,
-		PrivateData: model.TaskPrivateData{
-			UpstreamTaskID: "private_upstream_id",
-			ResultURL:      "https://secret.example/video.mp4",
-		},
-	}).Error)
-
-	kling, found := jsplugin.DefaultRegistry.Get("kling")
-	require.True(t, found)
-	authenticatedProductionHandlers := func(
-		generation *jsplugin.RoutingGeneration,
-		binding jsplugin.RouteBinding,
-	) []gin.HandlerFunc {
-		production := productionPluginRouteHandlers(generation, binding)
-		return []gin.HandlerFunc{
-			production[0],
-			func(c *gin.Context) {
-				common.SetContextKey(c, constant.ContextKeyUserId, 91)
-				common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
-				common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
-				c.Next()
-			},
-			production[2],
-			production[3],
-			production[4],
-			production[5],
-			production[6],
-		}
-	}
-	outer, registry := newPluginRouterTest(t, []*jsplugin.LoadedPlugin{kling}, authenticatedProductionHandlers)
-	outer.NoRoute((&pluginRouteDispatcher{registry: registry}).dispatch)
-
-	request := httptest.NewRequest(http.MethodGet, "/kling/v1/videos/text2video/task_native_router", nil)
-	recorder := httptest.NewRecorder()
-	outer.ServeHTTP(recorder, request)
-
-	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	assert.Contains(t, recorder.Body.String(), `"task_id":"task_native_router"`)
-	assert.Contains(t, recorder.Body.String(), `"task_status":"succeed"`)
-	assert.NotContains(t, recorder.Body.String(), "private_upstream_id")
-	assert.NotContains(t, recorder.Body.String(), "secret.example")
 }
 
 func newPluginRouterTest(

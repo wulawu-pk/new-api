@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -53,6 +52,32 @@ func setupRelayChannelDB(t *testing.T) *gorm.DB {
 	return database
 }
 
+
+func registerRealtimeFetchTestPlugin(t *testing.T, key string) {
+	t.Helper()
+	source := `
+		export const meta = { apiVersion: 1, key: "` + key + `", name: "Realtime Test", version: "1.0.0", author: { name: "Test" }, models: ["rt-model"], fetchMode: "per_task" };
+		export function buildSubmitRequest(ctx) {
+			return { method: "POST", url: ctx.baseUrl + "/submit", body: {} };
+		}
+		export function parseSubmitResponse(ctx) {
+			return { taskId: "t1" };
+		}
+		export function buildQueryRequest(ctx) {
+			return { method: "GET", url: ctx.baseUrl + "/v1beta/" + ctx.taskId, headers: { "X-Goog-Api-Key": ctx.authHeader } };
+		}
+		export function parseTaskResult(ctx, body) {
+			const data = body || {};
+			if (!data.done) return { status: "IN_PROGRESS", progress: "50%" };
+			if (data.error) return { status: "FAILURE", reason: data.error.message || "failed" };
+			return { status: "SUCCESS", progress: "100%", data: data };
+		}
+	`
+	_, err := pluginruntime.DefaultRegistry.Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pluginruntime.DefaultRegistry.Unregister(key) })
+}
+
 func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	database := setupRelayChannelDB(t)
 	service.InitHttpClient()
@@ -62,6 +87,8 @@ func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 		_, _ = w.Write([]byte(`{"name":"operations/task-1","done":false}`))
 	}))
 	t.Cleanup(server.Close)
+	key := strconv.Itoa(constant.ChannelTypeGemini)
+	registerRealtimeFetchTestPlugin(t, key)
 	headerOverride := `{"X-API-Key":"{api_key}"}`
 	channel := &model.Channel{
 		Name: "realtime-header-override", Type: constant.ChannelTypeGemini,
@@ -69,10 +96,10 @@ func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	}
 	require.NoError(t, database.Create(channel).Error)
 	task := &model.Task{
-		TaskID: "public-task", ChannelId: channel.Id,
+		TaskID: "public-task", Platform: constant.TaskPlatform(key), ChannelId: channel.Id,
 		Status: model.TaskStatusInProgress, Progress: "50%",
 		PrivateData: model.TaskPrivateData{
-			Key: "saved-key", UpstreamTaskID: base64.RawURLEncoding.EncodeToString([]byte("operations/task-1")),
+			Key: "saved-key", UpstreamTaskID: "operations/task-1",
 		},
 	}
 
@@ -109,15 +136,17 @@ func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
 		_, _ = w.Write([]byte(`{"name":"operations/task-1","done":true,"error":{"code":3,"message":"blocked by safety"}}`))
 	}))
 	t.Cleanup(server.Close)
+	key := strconv.Itoa(constant.ChannelTypeGemini)
+	registerRealtimeFetchTestPlugin(t, key)
 	channel := &model.Channel{Name: "realtime-refund", Type: constant.ChannelTypeGemini, Key: "channel-key", BaseURL: &server.URL}
 	require.NoError(t, database.Create(channel).Error)
 	require.NoError(t, database.Create(&model.User{Id: 7, Username: "realtime-owner", Quota: 100}).Error)
 	task := &model.Task{
-		TaskID: "public-task", Platform: constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeGemini)),
+		TaskID: "public-task", Platform: constant.TaskPlatform(key),
 		UserId: 7, ChannelId: channel.Id, Quota: 1000,
 		Status: model.TaskStatusInProgress, Progress: "50%",
 		PrivateData: model.TaskPrivateData{
-			Key: "channel-key", UpstreamTaskID: base64.RawURLEncoding.EncodeToString([]byte("operations/task-1")),
+			Key: "channel-key", UpstreamTaskID: "operations/task-1",
 		},
 	}
 	require.NoError(t, database.Create(task).Error)

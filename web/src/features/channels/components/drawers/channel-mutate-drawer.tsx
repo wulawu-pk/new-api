@@ -210,7 +210,6 @@ import { ChannelPluginExtensions } from '../channel-plugin-extensions'
 import { ChannelQuickOptions } from '../channel-quick-options'
 import { ChannelTypeLogo } from '../channel-type-badge'
 import { useChannels } from '../channels-provider'
-import { AdvancedCustomEditorDialog } from '../dialogs/advanced-custom-editor-dialog'
 import { ConfigureModelsDialog } from '../dialogs/configure-models-dialog'
 import {
   MissingModelsConfirmationDialog,
@@ -454,8 +453,6 @@ export function ChannelMutateDrawer({
     pluginKey?: string
   } | null>(null)
   const [paramOverrideEditorOpen, setParamOverrideEditorOpen] = useState(false)
-  const [advancedCustomEditorOpen, setAdvancedCustomEditorOpen] =
-    useState(false)
   const [clipboardConnectionInfo, setClipboardConnectionInfo] =
     useState<ChannelConnectionInfo | null>(null)
 
@@ -4316,7 +4313,7 @@ export function ChannelMutateDrawer({
                         type='button'
                         variant='outline'
                         size='sm'
-                        onClick={() => setAdvancedCustomEditorOpen(true)}
+                        onClick={() => undefined}
                       >
                         <Route className='mr-2 h-4 w-4' />
                         {t('Configure routes')}
@@ -5119,19 +5116,6 @@ export function ChannelMutateDrawer({
         />
       )}
 
-      {advancedCustomEditorOpen && !sensitiveLocked && (
-        <AdvancedCustomEditorDialog
-          open={advancedCustomEditorOpen}
-          value={formValues.advanced_custom || ''}
-          onOpenChange={setAdvancedCustomEditorOpen}
-          onSave={(nextValue) => {
-            form.setValue('advanced_custom', nextValue, {
-              shouldDirty: true,
-              shouldValidate: true,
-            })
-          }}
-        />
-      )}
 
       <SecureVerificationDialog {...verification.dialogProps} />
 

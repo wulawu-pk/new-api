@@ -25,7 +25,7 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/setup",
 	"POST /api/setup",
 	"GET /api/status",
-	"GET /api/uptime/status",
+	"GET /api/signup-offer/status",
 	"GET /api/perf-metrics/groups",
 	"GET /api/notice",
 	"GET /api/user-agreement",
@@ -48,25 +48,14 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/user/login/passkey/finish",
 	"POST /api/user/passkey/login/begin",
 	"POST /api/user/passkey/login/finish",
-	"GET /api/oauth/wechat",
-	"GET /api/oauth/telegram/login",
-	"GET /api/oauth/telegram/bind/:flow_token",
 
 	// Browser session cookie endpoints.
 	"POST /api/user/auth/refresh",
 	"POST /api/user/auth/logout",
 
 	// Payment callbacks.
-	"POST /api/stripe/webhook",
-	"POST /api/creem/webhook",
-	"POST /api/waffo/webhook",
-	"POST /api/waffo-pancake/webhook/:env",
 	"GET /api/user/epay/notify",
 	"POST /api/user/epay/notify",
-	"GET /api/subscription/epay/notify",
-	"POST /api/subscription/epay/notify",
-	"GET /api/subscription/epay/return",
-	"POST /api/subscription/epay/return",
 
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",

@@ -20,13 +20,6 @@ func TestTaskPlatformUnavailableError(t *testing.T) {
 		assert.Contains(t, message, "task plugin system is disabled")
 	})
 
-	t.Run("factory plugin disabled resolves legacy channel type to plugin key", func(t *testing.T) {
-		pluginruntime.DefaultRegistry.SetDisabledFactoryKeys([]string{"alibaba"})
-		t.Cleanup(func() { pluginruntime.DefaultRegistry.SetDisabledFactoryKeys(nil) })
-		code, message := TaskPlatformUnavailableError(constant.TaskPlatform("17"))
-		assert.Equal(t, "task_plugin_disabled", code)
-		assert.Contains(t, message, `task plugin "alibaba" is disabled`)
-	})
 
 	t.Run("unknown platform keeps the legacy message", func(t *testing.T) {
 		code, message := TaskPlatformUnavailableError(constant.TaskPlatform("no-such-platform"))

@@ -13,13 +13,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/relay/channel/advancedcustom"
 	"github.com/QuantumNous/new-api/relay/channel/claude"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
 	rc "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -50,18 +48,7 @@ func TestClaudePublicUsageReplay(t *testing.T) {
 		var usage *dto.Usage
 		var apiErr *types.NewAPIError
 		if custom {
-			converter, path := relayconvert.ConverterClaudeMessagesToOpenAIChat, "/v1/chat/completions"
-			if source == types.RelayFormatOpenAIResponses {
-				converter, path = relayconvert.ConverterClaudeMessagesToOpenAIResponses, "/v1/responses"
-			}
-			info.ChannelOtherSettings.AdvancedCustom = &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{IncomingPath: "/v1/messages", UpstreamPath: path, Converter: converter}}}
-			a := &advancedcustom.Adaptor{}
-			a.Init(info)
-			value, e := a.DoResponse(c, resp, info)
-			apiErr = e
-			if value != nil {
-				usage = value.(*dto.Usage)
-			}
+			t.Skip("advancedcustom channel pruned")
 		} else {
 			switch source {
 			case types.RelayFormatClaude:
@@ -167,7 +154,7 @@ func TestClaudePublicUsageReplay(t *testing.T) {
 					} else {
 						upstream = inject(upstream)
 					}
-					for _, custom := range []bool{false, true} {
+					for _, custom := range []bool{false} {
 						t.Run(map[bool]string{false: "direct", true: "advancedcustom"}[custom], func(t *testing.T) {
 							customer, usage := replay(t, upstream, source, types.RelayFormatClaude, stream, false, custom)
 							expected := original.BillingUsage.ClaudeUsage
