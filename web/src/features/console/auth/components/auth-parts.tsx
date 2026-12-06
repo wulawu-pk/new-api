@@ -30,6 +30,7 @@ import type { PendingPlan } from '../lib/pending-plan'
 
 /** Search params carried between the sign-in and sign-up tabs. */
 export type AuthSearch = {
+  aff?: string
   redirect?: string
   plan?: string
   model?: string

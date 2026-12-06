@@ -23,7 +23,8 @@ import { LOG_TYPE_ENUM } from '@/features/usage-logs/constants'
 export const LOG_RANGES = ['today', '7d', 'month'] as const
 export type LogRange = (typeof LOG_RANGES)[number]
 
-export const LOG_KINDS = ['ok', 'failed'] as const
+/** `topup` (balance added: codes, orders, admin adjustments) is admin-only. */
+export const LOG_KINDS = ['ok', 'failed', 'topup'] as const
 export type LogKind = (typeof LOG_KINDS)[number]
 
 /** Whose logs an admin is looking at; other users only see their own. */
@@ -43,7 +44,9 @@ export function rangeStart(
 }
 
 export function kindToLogType(kind: LogKind): number {
-  return kind === 'failed' ? LOG_TYPE_ENUM.ERROR : LOG_TYPE_ENUM.CONSUME
+  if (kind === 'failed') return LOG_TYPE_ENUM.ERROR
+  if (kind === 'topup') return LOG_TYPE_ENUM.TOPUP
+  return LOG_TYPE_ENUM.CONSUME
 }
 
 export type LogFilters = {
@@ -82,12 +85,14 @@ export function containsFilter(value: string): string | undefined {
  * endpoints take the same ones plus `username` (see `adminLogQuery`).
  */
 export function buildLogQuery(filters: LogFilters, now: dayjs.Dayjs = dayjs()) {
+  // Top-ups have no group or model, so those filters would hide every row.
+  const topup = filters.kind === 'topup'
   return {
     type: kindToLogType(filters.kind),
     start_timestamp: rangeStart(filters.range, now),
     end_timestamp: now.unix(),
-    group: filters.group || undefined,
-    model_name: containsFilter(filters.model),
+    group: topup ? undefined : filters.group || undefined,
+    model_name: topup ? undefined : containsFilter(filters.model),
   }
 }
 

@@ -52,6 +52,7 @@ import {
   TurnstileRow,
   type AuthSearch,
 } from './components/auth-parts'
+import { SignupOfferNotice } from './components/signup-offer-notice'
 import { useAuthMotion } from './hooks/use-auth-motion'
 import {
   planFromSearch,
@@ -275,6 +276,9 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
       stillBackground={motion.crtOff}
       relayRef={relay}
     >
+      {props.search.aff && (
+        <SignupOfferNotice key={props.search.aff} aff={props.search.aff} />
+      )}
       <AuthTabs mode='up' search={props.search} />
       <p className='text-t-dim m-0 text-[13.5px] leading-[1.7]'>
         {plan

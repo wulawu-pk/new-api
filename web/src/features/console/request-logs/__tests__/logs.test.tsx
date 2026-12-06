@@ -141,6 +141,24 @@ describe('log filters', () => {
     expect(query.model_name).toBeUndefined()
   })
 
+  it('asks for top-up logs without the group or model filters', () => {
+    const query = buildLogQuery(
+      {
+        range: 'today',
+        kind: 'topup',
+        group: 'gpt-pro',
+        model: 'astra',
+        page: 1,
+        scope: 'all',
+        username: '',
+      },
+      now
+    )
+    expect(query.type).toBe(1)
+    expect(query.group).toBeUndefined()
+    expect(query.model_name).toBeUndefined()
+  })
+
   it('turns search text into a contains-match pattern and waits for two characters', () => {
     expect(containsFilter(' sonnet ')).toBe('%sonnet%')
     expect(containsFilter('a')).toBeUndefined()
@@ -362,6 +380,30 @@ describe('billing basis in the detail', () => {
       { model_name: 'gpt-6-astra', group: 'gpt-pro' }
     )
     expect(within(detail).queryByText('UserAgent')).not.toBeInTheDocument()
+  })
+
+  it('leaves the upstream error out of a customer’s own view', async () => {
+    const detail = await openDetail(
+      {
+        admin_info: { upstream_error: 'status_code=502, raw upstream text' },
+      },
+      {
+        model_name: 'gpt-6-astra',
+        group: 'gpt-pro',
+        type: 5,
+        quota: 0,
+        content: 'status_code=502, 服务暂时不可用，请稍后再试',
+      }
+    )
+    expect(
+      within(detail).getByText('status_code=502, 服务暂时不可用，请稍后再试')
+    ).toBeInTheDocument()
+    expect(
+      within(detail).queryByText('Upstream original error')
+    ).not.toBeInTheDocument()
+    expect(
+      within(detail).queryByText('status_code=502, raw upstream text')
+    ).not.toBeInTheDocument()
   })
 
   it('leaves the endpoint out when the log did not record one', async () => {
@@ -621,6 +663,151 @@ describe('console logs page for admins', () => {
     expect(
       within(detail).getByText('claude-cli/2.1.98 (external, cli)')
     ).toBeInTheDocument()
+  })
+
+  it('shows an admin the upstream’s own error text under the neutral one', async () => {
+    vi.mocked(logsApi.getAllLogs).mockResolvedValue(
+      PAGE(
+        [
+          log({
+            type: 5,
+            quota: 0,
+            content: 'status_code=502, 服务暂时不可用，请稍后再试',
+            other: JSON.stringify({
+              admin_info: {
+                upstream_error:
+                  'status_code=502, The request could not be completed.',
+              },
+            }),
+          }),
+        ],
+        1
+      )
+    )
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+    const row = (await screen.findByText('gpt-6-astra')).closest(
+      'tr'
+    ) as HTMLElement
+    await user.click(row)
+    const detail = row.nextElementSibling as HTMLElement
+    expect(
+      within(detail).getByText('status_code=502, 服务暂时不可用，请稍后再试')
+    ).toBeInTheDocument()
+    expect(
+      within(detail).getByText('Upstream original error')
+    ).toBeInTheDocument()
+    expect(
+      within(detail).getByText(
+        'status_code=502, The request could not be completed.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('an admin sees no upstream line when the log kept none', async () => {
+    vi.mocked(logsApi.getAllLogs).mockResolvedValue(
+      PAGE([log({ type: 5, quota: 0, content: '余额不足', other: '{}' })], 1)
+    )
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+    const row = (await screen.findByText('gpt-6-astra')).closest(
+      'tr'
+    ) as HTMLElement
+    await user.click(row)
+    const detail = row.nextElementSibling as HTMLElement
+    expect(within(detail).getByText('余额不足')).toBeInTheDocument()
+    expect(
+      within(detail).queryByText('Upstream original error')
+    ).not.toBeInTheDocument()
+  })
+
+  it('an admin lists every user’s top-ups with source, credit and payment', async () => {
+    vi.mocked(logsApi.getAllLogs).mockResolvedValue(
+      PAGE(
+        [
+          log({
+            id: 11,
+            type: 1,
+            username: 'boblax',
+            model_name: '',
+            group: '',
+            other: JSON.stringify({
+              content_parts: [
+                {
+                  key: 'Topped up {{quota}} with a redemption code, code ID {{id}}',
+                  params: { id: 23, quota: '＄50.000000' },
+                },
+              ],
+            }),
+          }),
+          log({
+            id: 12,
+            type: 1,
+            username: 'alize',
+            model_name: '',
+            group: '',
+            other: JSON.stringify({
+              admin_info: { payment_method: 'usdt.bep20' },
+              content_parts: [
+                {
+                  key: 'Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}',
+                  params: { amount: '2.000000', quota: '＄13.320000' },
+                },
+              ],
+            }),
+          }),
+        ],
+        2
+      )
+    )
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+    await screen.findByText('alize')
+
+    await user.click(screen.getByLabelText('Result'))
+    await user.click(screen.getByRole('option', { name: 'Top-ups' }))
+    expect(
+      await screen.findByRole('columnheader', { name: 'Credited' })
+    ).toBeInTheDocument()
+
+    await waitFor(() =>
+      expect(logsApi.getAllLogs).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 1, group: undefined })
+      )
+    )
+    const code = (await screen.findByText('boblax')).closest(
+      'tr'
+    ) as HTMLElement
+    expect(within(code).getByText('Redemption Code')).toBeInTheDocument()
+    expect(within(code).getByText('$50.00')).toBeInTheDocument()
+    const order = screen.getByText('alize').closest('tr') as HTMLElement
+    expect(within(order).getByText('Online top-up')).toBeInTheDocument()
+    expect(within(order).getByText('$13.32')).toBeInTheDocument()
+    expect(within(order).getByText('2 USDT')).toBeInTheDocument()
+    expect(within(order).getByText('USDT · BEP20')).toBeInTheDocument()
+    expect(
+      screen.getByRole('columnheader', { name: 'Credited' })
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Group')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Search model')).not.toBeInTheDocument()
+  })
+
+  it('a non-admin has no top-up option', async () => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 2, username: 'demo', role: 1 } as never)
+    vi.mocked(logsApi.getUserLogs).mockResolvedValue(PAGE([log({})], 1))
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+
+    await screen.findByText('gpt-6-astra')
+    await user.click(screen.getByLabelText('Result'))
+    expect(
+      screen.getByRole('option', { name: 'Failed requests' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('option', { name: 'Top-ups' })
+    ).not.toBeInTheDocument()
   })
 
   it('a non-admin has no user switch and reads only their own logs', async () => {

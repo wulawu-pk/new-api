@@ -21,6 +21,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import * as authApi from '@/features/auth/api'
+import { api } from '@/lib/api'
 import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 import { renderConsole } from '../../__tests__/render-console'
@@ -88,6 +89,66 @@ async function signUp(search: Record<string, string>) {
   await user.click(screen.getByRole('button', { name: 'Sign up' }))
   return view
 }
+
+describe('signup link bonus availability', () => {
+  it('keeps registration available when the status request fails', async () => {
+    const lookup = vi.spyOn(api, 'get').mockRejectedValue(new Error('network'))
+    renderConsole(
+      <SignUpTerminal search={{ aff: 'example-code' }} />,
+      '/sign-up'
+    )
+    await waitFor(() => expect(lookup).toHaveBeenCalled())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign up' })).toBeEnabled()
+  })
+
+  it('does not query a campaign for a normal signup page', () => {
+    const lookup = vi.spyOn(api, 'get')
+    renderConsole(<SignUpTerminal search={{}} />, '/sign-up')
+    expect(lookup).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('shows a dismissible notice when the last bonus was claimed', async () => {
+    const lookup = vi
+      .spyOn(api, 'get')
+      .mockResolvedValue({ data: { success: true, data: { status: 'full' } } })
+    const user = userEvent.setup()
+    renderConsole(
+      <SignUpTerminal search={{ aff: 'example-code' }} />,
+      '/sign-up'
+    )
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'All $3 sign-up bonuses have been claimed. You can still register.'
+    )
+    expect(lookup).toHaveBeenCalledWith(
+      '/api/signup-offer/status',
+      expect.objectContaining({ params: { aff: 'example-code' } })
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Continue registration' })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(screen.getByRole('button', { name: 'Sign up' })).toBeEnabled()
+  })
+
+  it.each(['available', 'unknown', 'inactive'])(
+    'does not warn for %s',
+    async (status) => {
+      const lookup = vi
+        .spyOn(api, 'get')
+        .mockResolvedValue({ data: { success: true, data: { status } } })
+      renderConsole(
+        <SignUpTerminal search={{ aff: 'example-code' }} />,
+        '/sign-up'
+      )
+      await waitFor(() => expect(lookup).toHaveBeenCalled())
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    }
+  )
+})
 
 describe('terminal sign-up: where it lands', () => {
   it('opens the dashboard when the link carried no redirect', async () => {

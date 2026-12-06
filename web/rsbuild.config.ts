@@ -64,8 +64,8 @@ export default defineConfig(({ envMode }) => {
     },
     html: {
       template: './index.html',
-      // peroai fork: brand favicon (upstream favicon.ico is kept in public/).
-      favicon: './public/peroai-logo.svg',
+      // peroai fork: tab icon links are in index.html; keep public/ free of
+      // favicon.* or rsbuild appends its own link after them.
     },
     server: {
       host: '0.0.0.0',
