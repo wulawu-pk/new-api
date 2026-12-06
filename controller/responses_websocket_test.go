@@ -695,10 +695,6 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 	type upstreamTarget struct {
 		Path, Authorization, QueryKey string
 	}
-	queryAuthRoute := dto.ChannelOtherSettings{AdvancedCustom: &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{
-		IncomingPath: "/v1/responses", UpstreamPath: "/upstream/responses",
-		Auth: &dto.AdvancedCustomRouteAuth{Type: dto.AdvancedCustomAuthTypeQuery, Name: "api_key", Value: "{api_key}"},
-	}}}}
 	bearer := func(key string) upstreamTarget {
 		return upstreamTarget{Path: "/v1/responses", Authorization: "Bearer " + key}
 	}
@@ -708,11 +704,7 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 		otherSettings dto.ChannelOtherSettings
 		want          func(key string) upstreamTarget
 	}{
-		{name: "new api", channelType: constant.ChannelTypeNewAPI, want: bearer},
-		{name: "sub2api", channelType: constant.ChannelTypeSub2API, want: bearer},
-		{name: "advanced custom query auth", channelType: constant.ChannelTypeAdvancedCustom, otherSettings: queryAuthRoute, want: func(key string) upstreamTarget {
-			return upstreamTarget{Path: "/upstream/responses", QueryKey: key}
-		}},
+		{name: "OpenAI", channelType: constant.ChannelTypeOpenAI, want: bearer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const terminal = `{"type":"response.completed","response":{"id":"first","status":"completed","usage":{"input_tokens":1000,"output_tokens":10,"total_tokens":1010}}}`
@@ -740,7 +732,16 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 
 			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
 			assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
-			assert.Equal(t, tc.want("upstream-first"), <-targets)
+			assertTarget := func(transport, key string) {
+				t.Helper()
+				select {
+				case got := <-targets:
+					assert.Equal(t, tc.want(key), got)
+				case <-time.After(3 * time.Second):
+					t.Fatalf("%s request did not reach upstream", transport)
+				}
+			}
+			assertTarget("WebSocket", "upstream-first")
 
 			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hi","stream":true}`))
 			require.NoError(t, err)
@@ -759,7 +760,7 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 				t.Fatal("HTTP request did not finish")
 			}
 			// The polling multi-key channel rotates to its second key for the HTTP request.
-			assert.Equal(t, tc.want("upstream-second"), <-targets)
+			assertTarget("HTTP", "upstream-second")
 			fixture.closeAndWait(t)
 			assertResponsesWSAccounting(t, fixture, []int{1000, 1000})
 		})

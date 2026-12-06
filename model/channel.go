@@ -817,7 +817,7 @@ func tryUpdateChannelStatus(channelId int, usingKey string, status int, reason s
 		}
 		// A request failure must not replace an admin's manual disable;
 		// otherwise automatic recovery could re-enable the channel later.
-		if !manual && channelCache.Status == common.ChannelStatusManuallyDisabled {
+		if !manual && status != common.ChannelStatusManuallyDisabled && channelCache.Status == common.ChannelStatusManuallyDisabled {
 			return false, nil
 		}
 		// 如果缓存渠道存在，且状态已是目标状态，直接返回
@@ -831,7 +831,7 @@ func tryUpdateChannelStatus(channelId int, usingKey string, status int, reason s
 		return false, nil
 	}
 	// Check the stored row too, since this node's cache may be stale.
-	if !manual && channel.Status == common.ChannelStatusManuallyDisabled {
+	if !manual && status != common.ChannelStatusManuallyDisabled && channel.Status == common.ChannelStatusManuallyDisabled {
 		return false, nil
 	}
 	// A manual channel operation must replace the exhaustion reason even

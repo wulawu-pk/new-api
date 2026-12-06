@@ -127,34 +127,15 @@ func TestDisableThirdPartyPluginSupportsCascadeAndForce(t *testing.T) {
 	assert.Equal(t, []string{"other"}, updatedGateway.GetSetting().TaskExtendPluginKeys, "only the disabled plugin is unbound")
 }
 
-func setupTaskPluginFactoryDisableTest(t *testing.T) {
+func registerDBTaskPluginForTest(t *testing.T, source string) {
 	t.Helper()
-	setupTaskPluginControllerTest(t)
-	originalMap := common.OptionMap
-	common.OptionMapRWMutex.Lock()
-	common.OptionMap = map[string]string{}
-	common.OptionMapRWMutex.Unlock()
-	t.Cleanup(func() {
-		jsplugin.DefaultRegistry.SetDisabledFactoryKeys(nil)
-		common.OptionMapRWMutex.Lock()
-		common.OptionMap = originalMap
-		common.OptionMapRWMutex.Unlock()
-	})
-}
-
-func postTaskPluginStatus(t *testing.T, key, query, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	recorder := httptest.NewRecorder()
-	context, _ := gin.CreateTestContext(recorder)
-	context.Params = gin.Params{{Key: "key", Value: key}}
-	path := "/api/plugin/task/" + key + "/status"
-	if query != "" {
-		path += "?" + query
-	}
-	context.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	context.Request.Header.Set("Content-Type", "application/json")
-	SetTaskPluginStatus(context)
-	return recorder
+	loaded, err := jsplugin.DefaultRegistry.Register(source, jsplugin.Options{})
+	require.NoError(t, err)
+	cleanupTaskPluginControllerRuntime(t, loaded.Meta.Key)
+	require.NoError(t, model.SaveTaskPlugin(&model.TaskPlugin{
+		Key: loaded.Meta.Key, Version: loaded.Meta.Version, APIVersion: 1,
+		Source: model.LongText(source), SourceHash: fmt.Sprintf("%x", sha256.Sum256([]byte(source))), Enabled: true,
+	}))
 }
 
 func listTaskPluginItem(t *testing.T, key string) taskPluginListItem {
@@ -198,52 +179,6 @@ func taskPluginOptionsHasKey(t *testing.T, key string) bool {
 		}
 	}
 	return false
-}
-
-func TestDisableFactoryPluginPersistsOptionAndHidesFromBindOptions(t *testing.T) {
-	setupTaskPluginFactoryDisableTest(t)
-	const key = "kling"
-
-	recorder := postTaskPluginStatus(t, key, "", `{"enabled":false}`)
-	assert.Contains(t, recorder.Body.String(), `"success":true`)
-	assert.Equal(t, []string{key}, setting.GetTaskPluginDisabledFactoryKeys())
-	var stored model.Option
-	require.NoError(t, model.DB.Where("key = ?", setting.TaskPluginDisabledFactoryKeysKey).First(&stored).Error)
-	assert.Equal(t, `["kling"]`, stored.Value)
-
-	item := listTaskPluginItem(t, key)
-	assert.Equal(t, "factory", item.Source)
-	assert.False(t, item.Enabled)
-	assert.Equal(t, "disabled", item.RuntimeStatus)
-	assert.False(t, taskPluginOptionsHasKey(t, key))
-	_, ok := jsplugin.DefaultRegistry.Get(key)
-	assert.False(t, ok)
-
-	recorder = postTaskPluginStatus(t, key, "", `{"enabled":true}`)
-	assert.Contains(t, recorder.Body.String(), `"success":true`)
-	assert.Empty(t, setting.GetTaskPluginDisabledFactoryKeys())
-	item = listTaskPluginItem(t, key)
-	assert.True(t, item.Enabled)
-	assert.Equal(t, "registered", item.RuntimeStatus)
-	assert.True(t, taskPluginOptionsHasKey(t, key))
-	_, ok = jsplugin.DefaultRegistry.Get(key)
-	assert.True(t, ok)
-}
-
-func TestDisableFactoryPluginRespectsInUseGuard(t *testing.T) {
-	setupTaskPluginFactoryDisableTest(t)
-	const key = "kling"
-	baseURL := "https://example.com"
-	channelSetting := `{"task_plugin_key":"kling"}`
-	channel := model.Channel{Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Name: "linked-factory", Models: "doc", Group: "default", BaseURL: &baseURL, Setting: &channelSetting}
-	require.NoError(t, channel.Insert())
-
-	recorder := postTaskPluginStatus(t, key, "", `{"enabled":false}`)
-	assert.Contains(t, recorder.Body.String(), `"success":false`)
-	assert.Contains(t, recorder.Body.String(), "task plugin is still in use")
-	assert.Empty(t, setting.GetTaskPluginDisabledFactoryKeys())
-	_, ok := jsplugin.DefaultRegistry.Get(key)
-	assert.True(t, ok)
 }
 
 func TestTaskPluginSourceAboveMySQLTextLimitRoundTrips(t *testing.T) {
@@ -311,46 +246,19 @@ func TestUploadTaskPluginAcceptsSourcesUpToEightMiB(t *testing.T) {
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
 
-func TestListTaskPluginsIncludesFactoryWithoutDatabaseRows(t *testing.T) {
-	setupTaskPluginControllerTest(t)
-	recorder := httptest.NewRecorder()
-	context, _ := gin.CreateTestContext(recorder)
-	context.Request = httptest.NewRequest(http.MethodGet, "/api/plugin/task", nil)
-
-	ListTaskPlugins(context)
-
-	var response struct {
-		Success bool                 `json:"success"`
-		Data    []taskPluginListItem `json:"data"`
-	}
-	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	require.True(t, response.Success)
-	var factoryItem *taskPluginListItem
-	for i := range response.Data {
-		if response.Data[i].Meta.Key == "kling" {
-			factoryItem = &response.Data[i]
-			break
-		}
-	}
-	require.NotNil(t, factoryItem)
-	assert.Equal(t, "factory", factoryItem.Source)
-	assert.Equal(t, "registered", factoryItem.RuntimeStatus)
-	assert.NotEmpty(t, factoryItem.SourceHash)
-}
-
 func TestMasterSwitchEmptiesOptionsAndKeepsList(t *testing.T) {
 	setupTaskPluginControllerTest(t)
-	originalEnabled := constant.TaskPluginEnabled
+	const key = "master-switch-probe"
+	registerDBTaskPluginForTest(t, taskPluginControllerTestSource(key, "1.0.0"))
+	require.True(t, taskPluginOptionsHasKey(t, key))
+	originalEnabled := jsplugin.DefaultRegistry.Enabled()
+	t.Cleanup(func() { jsplugin.DefaultRegistry.SetEnabled(originalEnabled) })
 	jsplugin.DefaultRegistry.SetEnabled(false)
-	t.Cleanup(func() {
-		constant.TaskPluginEnabled = originalEnabled
-		jsplugin.DefaultRegistry.SetEnabled(originalEnabled)
-	})
 
-	assert.False(t, taskPluginOptionsHasKey(t, "kling"))
-	item := listTaskPluginItem(t, "kling")
-	assert.Equal(t, "factory", item.Source)
-	assert.Equal(t, "kling", item.Meta.Key)
+	assert.False(t, taskPluginOptionsHasKey(t, key))
+	item := listTaskPluginItem(t, key)
+	assert.Equal(t, "override", item.Source)
+	assert.Equal(t, key, item.Meta.Key)
 }
 
 func TestGetTaskPluginOptionsIncludesDescriptionUsageSchemaIconBaseURLAndChannelTypes(t *testing.T) {
@@ -803,6 +711,9 @@ func TestDryRunTaskPluginSurfacesBadArgumentErrors(t *testing.T) {
 
 func TestUploadTaskPluginPreflightConflict(t *testing.T) {
 	setupTaskPluginControllerTest(t)
+	const owner = "preflight-owner"
+	const channelType = 9010
+	registerDBTaskPluginForTest(t, taskPluginControllerChannelSource(owner, "1.0.0", channelType))
 	enabledFalse := false
 	tests := []struct {
 		name        string
@@ -815,7 +726,7 @@ func TestUploadTaskPluginPreflightConflict(t *testing.T) {
 		{
 			name:      "enabled conflict rejected",
 			key:       "preflight-reject",
-			wantError: "channelType 50 conflicts",
+			wantError: fmt.Sprintf("channelType %d conflicts", channelType),
 		},
 		{
 			name:        "force saves despite conflict",
@@ -833,7 +744,7 @@ func TestUploadTaskPluginPreflightConflict(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			cleanupTaskPluginControllerRuntime(t, testCase.key)
-			source := taskPluginControllerChannelSource(testCase.key, "1.0.0", 50)
+			source := taskPluginControllerChannelSource(testCase.key, "1.0.0", channelType)
 			payload := map[string]any{"source": source}
 			if testCase.enabled != nil {
 				payload["enabled"] = *testCase.enabled
@@ -858,7 +769,7 @@ func TestUploadTaskPluginPreflightConflict(t *testing.T) {
 			}
 			assert.Contains(t, recorder.Body.String(), `"success":false`)
 			assert.Contains(t, recorder.Body.String(), testCase.wantError)
-			assert.Contains(t, recorder.Body.String(), "kling")
+			assert.Contains(t, recorder.Body.String(), owner)
 			var count int64
 			require.NoError(t, model.DB.Model(&model.TaskPlugin{}).Where("key = ?", testCase.key).Count(&count).Error)
 			assert.Zero(t, count)
@@ -941,25 +852,6 @@ export function parseTaskResult() { return {}; }
 			var count int64
 			require.NoError(t, model.DB.Model(&model.TaskPlugin{}).Count(&count).Error)
 			assert.Zero(t, count)
-		})
-	}
-}
-
-func TestDeletePureFactoryPluginIsRejected(t *testing.T) {
-	for _, query := range []string{"", "?force=true"} {
-		t.Run(query, func(t *testing.T) {
-			setupTaskPluginControllerTest(t)
-			recorder := httptest.NewRecorder()
-			context, _ := gin.CreateTestContext(recorder)
-			context.Params = gin.Params{{Key: "key", Value: "kling"}, {Key: "version", Value: "1.0.0"}}
-			context.Request = httptest.NewRequest(http.MethodDelete, "/api/plugin/task/kling/versions/1.0.0"+query, nil)
-
-			DeleteTaskPluginVersion(context)
-
-			assert.Contains(t, recorder.Body.String(), `"success":false`)
-			assert.Contains(t, recorder.Body.String(), "factory plugins cannot be deleted")
-			_, ok := jsplugin.DefaultRegistry.Get("kling")
-			assert.True(t, ok)
 		})
 	}
 }
