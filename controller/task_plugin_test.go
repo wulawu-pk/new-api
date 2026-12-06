@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
-	"github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -127,17 +125,6 @@ func TestDisableThirdPartyPluginSupportsCascadeAndForce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, common.ChannelStatusEnabled, updatedGateway.Status, "a gateway channel keeps serving its other traffic")
 	assert.Equal(t, []string{"other"}, updatedGateway.GetSetting().TaskExtendPluginKeys, "only the disabled plugin is unbound")
-}
-
-// klingFactoryVersion returns the version declared in the embedded kling factory
-// manifest so tests do not hardcode a value that moves with every plugin release.
-func klingFactoryVersion(t *testing.T) string {
-	t.Helper()
-	factorySource, err := plugins.Source("kling")
-	require.NoError(t, err)
-	match := regexp.MustCompile(`version:\s*"([^"]+)"`).FindStringSubmatch(factorySource)
-	require.Len(t, match, 2, "kling factory manifest must declare a version")
-	return match[1]
 }
 
 func setupTaskPluginFactoryDisableTest(t *testing.T) {
@@ -259,85 +246,13 @@ func TestDisableFactoryPluginRespectsInUseGuard(t *testing.T) {
 	assert.True(t, ok)
 }
 
-func TestDisableFactoryOverrideRowSuppressesBothLayers(t *testing.T) {
-	setupTaskPluginFactoryDisableTest(t)
-	factorySource, err := plugins.Source("kling")
-	require.NoError(t, err)
-	factoryVersion := klingFactoryVersion(t)
-	overrideSource := strings.Replace(factorySource, `version: "`+factoryVersion+`"`, `version: "`+factoryVersion+`-test-factory-status"`, 1)
-	require.NotEqual(t, factorySource, overrideSource, "factory version marker must be found in kling source")
-	loaded, err := jsplugin.DefaultRegistry.Register(overrideSource, jsplugin.Options{})
-	require.NoError(t, err)
-	t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister("kling") })
-	plugin := model.TaskPlugin{
-		Key: "kling", APIVersion: loaded.Meta.APIVersion, Version: loaded.Meta.Version,
-		Source: model.LongText(overrideSource), SourceHash: "test-hash", Enabled: true,
-	}
-	require.NoError(t, model.SaveTaskPlugin(&plugin))
-	require.NoError(t, syncTaskPluginsOnce())
-
-	recorder := postTaskPluginStatus(t, "kling", "", `{"enabled":false}`)
-	assert.Contains(t, recorder.Body.String(), `"success":true`)
-	assert.Equal(t, []string{"kling"}, setting.GetTaskPluginDisabledFactoryKeys())
-	row, err := model.GetTaskPluginVersion("kling", "")
-	require.NoError(t, err)
-	assert.False(t, row.Enabled)
-	item := listTaskPluginItem(t, "kling")
-	assert.Equal(t, "override_over_factory", item.Source)
-	assert.False(t, item.Enabled)
-	assert.Equal(t, "disabled", item.RuntimeStatus)
-	assert.False(t, taskPluginOptionsHasKey(t, "kling"))
-	_, ok := jsplugin.DefaultRegistry.Get("kling")
-	assert.False(t, ok, "factory built-in must not keep serving after the plugin is switched off")
-
-	recorder = postTaskPluginStatus(t, "kling", "", `{"enabled":true}`)
-	assert.Contains(t, recorder.Body.String(), `"success":true`)
-	assert.Empty(t, setting.GetTaskPluginDisabledFactoryKeys())
-	row, err = model.GetTaskPluginVersion("kling", "")
-	require.NoError(t, err)
-	assert.True(t, row.Enabled)
-	got, ok := jsplugin.DefaultRegistry.Get("kling")
-	require.True(t, ok)
-	assert.Equal(t, loaded.Meta.Version, got.Meta.Version)
-	assert.Equal(t, "registered", listTaskPluginItem(t, "kling").RuntimeStatus)
-
-	// Regression: with every kling layer off, a plugin whose model differs from
-	// a built-in kling model only by case must upload without a routing conflict.
-	recorder = postTaskPluginStatus(t, "kling", "", `{"enabled":false}`)
-	require.Contains(t, recorder.Body.String(), `"success":true`)
-	cleanupTaskPluginControllerRuntime(t, "kling-shadow")
-	const shadowSource = `
-export const meta = {apiVersion: 1, key: "kling-shadow", name: "Shadow", version: "1.0.0", author: {name: "Test"}, models: ["KLING-V1"], fetchMode: "per_task"};
-export function buildSubmitRequest() { return {}; }
-export function parseSubmitResponse() { return {}; }
-export function buildQueryRequest() { return {}; }
-export function parseTaskResult() { return {}; }
-`
-	body, err := common.Marshal(map[string]any{"source": shadowSource})
-	require.NoError(t, err)
-	uploadRecorder := httptest.NewRecorder()
-	uploadContext, _ := gin.CreateTestContext(uploadRecorder)
-	uploadContext.Request = httptest.NewRequest(http.MethodPost, "/api/plugin/task", strings.NewReader(string(body)))
-	uploadContext.Request.Header.Set("Content-Type", "application/json")
-	UploadTaskPlugin(uploadContext)
-	assert.Contains(t, uploadRecorder.Body.String(), `"success":true`)
-	_, ok = jsplugin.DefaultRegistry.Get("kling-shadow")
-	assert.True(t, ok)
-}
-
-// The shipped alibaba plugin is already larger than a MySQL TEXT column
-// (64 KiB), so storing it through the model path the upload endpoint uses and
-// reading it back unchanged proves the source and icon columns are not
-// truncated. Set TEST_TASK_DB_DIALECT plus TEST_MYSQL_DSN or TEST_POSTGRES_DSN
-// to run the same contract against a real MySQL or PostgreSQL server.
 func TestTaskPluginSourceAboveMySQLTextLimitRoundTrips(t *testing.T) {
 	database, _ := openTaskDialectDatabase(t, &model.TaskPlugin{})
 	originalDB := model.DB
 	model.DB = database
 	t.Cleanup(func() { model.DB = originalDB })
 
-	source, err := plugins.Source("alibaba")
-	require.NoError(t, err)
+	source := "export const meta = { key: \"large\", name: \"Large\", version: \"1.0.0\", apiVersion: 1 };\n" + strings.Repeat("// pad\n", 10000)
 	require.Greater(t, len(source), 65535, "fixture must exceed the MySQL TEXT limit")
 	icon := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(strings.Repeat(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`, 2048)))
 	require.Greater(t, len(icon), 65535, "icon fixture must exceed the MySQL TEXT limit")
@@ -499,37 +414,6 @@ export function parseTaskResult() { return {}; }
 		return
 	}
 	t.Fatal("task plugin option not found")
-}
-
-func TestDeleteActiveOverrideFallsBackToFactoryAndDeletesRecord(t *testing.T) {
-	setupTaskPluginControllerTest(t)
-	factorySource, err := plugins.Source("kling")
-	require.NoError(t, err)
-	factoryVersion := klingFactoryVersion(t)
-	overrideSource := strings.Replace(factorySource, `version: "`+factoryVersion+`"`, `version: "`+factoryVersion+`-test-override"`, 1)
-	require.NotEqual(t, factorySource, overrideSource, "factory version marker must be found in kling source")
-	loaded, err := jsplugin.DefaultRegistry.Register(overrideSource, jsplugin.Options{Key: "kling", Version: "test-override"})
-	require.NoError(t, err)
-	t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister("kling") })
-	plugin := model.TaskPlugin{
-		Key: "kling", APIVersion: loaded.Meta.APIVersion, Version: loaded.Meta.Version,
-		Source: model.LongText(overrideSource), SourceHash: "test-hash", Enabled: true,
-	}
-	require.NoError(t, model.SaveTaskPlugin(&plugin))
-	recorder := httptest.NewRecorder()
-	context, _ := gin.CreateTestContext(recorder)
-	context.Params = gin.Params{{Key: "key", Value: "kling"}, {Key: "version", Value: loaded.Meta.Version}}
-	context.Request = httptest.NewRequest(http.MethodDelete, "/api/plugin/task/kling/versions/"+loaded.Meta.Version, nil)
-
-	DeleteTaskPluginVersion(context)
-
-	assert.Contains(t, recorder.Body.String(), `"success":true`)
-	versions, err := model.ListTaskPluginVersions("kling")
-	require.NoError(t, err)
-	assert.Empty(t, versions)
-	runtimePlugin, ok := jsplugin.DefaultRegistry.Get("kling")
-	require.True(t, ok)
-	assert.NotEqual(t, loaded.Meta.Version, runtimePlugin.Meta.Version)
 }
 
 func TestDeleteActiveTaskPluginPromotesEnabledVersionInRuntime(t *testing.T) {

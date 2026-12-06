@@ -418,11 +418,6 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 		}
 		if len(requirements.OAuthProviders) == 0 {
 			methods[i].Available, methods[i].Reason = false, "No linked OAuth provider is available."
-			if user.TelegramId != "" {
-				if err := oauth.TelegramConfigurationError(); err != nil {
-					methods[i].Reason = err.Error()
-				}
-			}
 		}
 	}
 	return requirements, nil

@@ -52,8 +52,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/oauth/email/bind/start":    accessTokenScopeRule("account_security:write"),
 	"POST /api/oauth/email/bind/resend":   accessTokenScopeRule("account_security:write"),
 	"POST /api/oauth/email/bind":          accessTokenScopeRule("account_security:write"),
-	"POST /api/oauth/wechat/bind":         accessTokenScopeRule("account_security:write"),
-	"POST /api/oauth/telegram/bind/start": accessTokenSessionRule,
 	"GET /api/oauth/:provider":            accessTokenSessionRule,
 	"GET /api/verify/methods":             accessTokenAnyRule,
 	"POST /api/verify":                    accessTokenAnyRule,
@@ -86,13 +84,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/topup":                         accessTokenScopeRule("wallet:write"),
 	"POST /api/user/pay":                           accessTokenScopeRule("wallet:write"),
 	"POST /api/user/amount":                        accessTokenScopeRule("wallet:read"),
-	"POST /api/user/stripe/pay":                    accessTokenScopeRule("wallet:write"),
-	"POST /api/user/stripe/amount":                 accessTokenScopeRule("wallet:read"),
-	"POST /api/user/creem/pay":                     accessTokenScopeRule("wallet:write"),
-	"POST /api/user/waffo/amount":                  accessTokenScopeRule("wallet:read"),
-	"POST /api/user/waffo/pay":                     accessTokenScopeRule("wallet:write"),
-	"POST /api/user/waffo-pancake/amount":          accessTokenScopeRule("wallet:read"),
-	"POST /api/user/waffo-pancake/pay":             accessTokenScopeRule("wallet:write"),
 	"POST /api/user/aff_transfer":                  accessTokenScopeRule("wallet:write"),
 	"PUT /api/user/setting":                        accessTokenScopeRule("profile:write"),
 	"GET /api/user/2fa/status":                     accessTokenScopeRule("account_security:read"),
@@ -100,8 +91,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/2fa/enable":                    accessTokenScopeRule("account_security:write"),
 	"POST /api/user/2fa/disable":                   accessTokenScopeRule("account_security:write"),
 	"POST /api/user/2fa/backup_codes":              accessTokenScopeRule("account_security:write"),
-	"GET /api/user/checkin":                        accessTokenScopeRule("wallet:read"),
-	"POST /api/user/checkin":                       accessTokenScopeRule("wallet:write"),
 	"GET /api/user/oauth/bindings":                 accessTokenScopeRule("account_security:read"),
 	"DELETE /api/user/oauth/bindings/:provider_id": accessTokenScopeRule("account_security:write"),
 
@@ -123,25 +112,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/user/:id/2fa":                         accessTokenScopeRule("user:write"),
 
 	// router/api-router.go: /api/subscription
-	"GET /api/subscription/plans":                                    accessTokenScopeRule("wallet:read"),
-	"GET /api/subscription/self":                                     accessTokenScopeRule("wallet:read"),
-	"PUT /api/subscription/self/preference":                          accessTokenScopeRule("wallet:write"),
-	"POST /api/subscription/balance/pay":                             accessTokenScopeRule("wallet:write"),
-	"POST /api/subscription/epay/pay":                                accessTokenScopeRule("wallet:write"),
-	"POST /api/subscription/stripe/pay":                              accessTokenScopeRule("wallet:write"),
-	"POST /api/subscription/creem/pay":                               accessTokenScopeRule("wallet:write"),
-	"POST /api/subscription/waffo-pancake/pay":                       accessTokenScopeRule("wallet:write"),
-	"GET /api/subscription/admin/plans":                              accessTokenScopeRule("billing:read"),
-	"POST /api/subscription/admin/plans":                             accessTokenScopeRule("billing:write"),
-	"PUT /api/subscription/admin/plans/:id":                          accessTokenScopeRule("billing:write"),
-	"PATCH /api/subscription/admin/plans/:id":                        accessTokenScopeRule("billing:write"),
-	"POST /api/subscription/admin/bind":                              accessTokenScopeRule("billing:write"),
-	"POST /api/subscription/admin/plans/:id/subscriptions/reset":     accessTokenScopeRule("billing:write"),
-	"GET /api/subscription/admin/users/:id/subscriptions":            accessTokenScopeRule("billing:read"),
-	"POST /api/subscription/admin/users/:id/subscriptions":           accessTokenScopeRule("billing:write"),
-	"POST /api/subscription/admin/users/:id/subscriptions/reset":     accessTokenScopeRule("billing:write"),
-	"POST /api/subscription/admin/user_subscriptions/:id/invalidate": accessTokenScopeRule("billing:write"),
-	"DELETE /api/subscription/admin/user_subscriptions/:id":          accessTokenScopeRule("billing:write"),
 
 	// router/api-router.go: /api/option
 	"GET /api/option/":                                           accessTokenScopeRule("option:read"),
@@ -157,11 +127,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/option/channel_affinity_cache":                     accessTokenScopeRule("option:read"),
 	"DELETE /api/option/channel_affinity_cache":                  accessTokenScopeRule("option:write"),
 	"POST /api/option/rest_model_ratio":                          accessTokenScopeRule("option:write"),
-	"GET /api/option/waffo-pancake/catalog":                      accessTokenScopeRule("option:read"),
-	"POST /api/option/waffo-pancake/pair":                        accessTokenScopeRule("option:write"),
-	"POST /api/option/waffo-pancake/save":                        accessTokenScopeRule("option:write"),
-	"POST /api/option/waffo-pancake/subscription-product":        accessTokenScopeRule("option:write"),
-	"GET /api/option/waffo-pancake/subscription-product-options": accessTokenScopeRule("option:read"),
 
 	// router/api-router.go: /api/custom-oauth-provider, /api/ratio_sync
 	"POST /api/custom-oauth-provider/discovery": accessTokenScopeRule("option:write"),
@@ -258,8 +223,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/prefill_group/:id": accessTokenScopeRule("group:write"),
 
 	// router/api-router.go: /api/mj, /api/task
-	"GET /api/mj/self":                 accessTokenScopeRule("usage:read"),
-	"GET /api/mj/":                     accessTokenScopeRule("log:read"),
 	"GET /api/task/self":               accessTokenScopeRule("usage:read"),
 	"GET /api/task":                    accessTokenScopeRule("log:read"),
 	"GET /api/task/:task_id/artifacts": accessTokenScopeRule("usage:read"),
@@ -285,28 +248,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/models/:id":                accessTokenScopeRule("model:write"),
 
 	// router/api-router.go: /api/deployments
-	"GET /api/deployments/settings":                     accessTokenScopeRule("deployment:read"),
-	"POST /api/deployments/settings/test-connection":    accessTokenScopeRule("deployment:write"),
-	"GET /api/deployments/":                             accessTokenScopeRule("deployment:read"),
-	"GET /api/deployments/search":                       accessTokenScopeRule("deployment:read"),
-	"POST /api/deployments/test-connection":             accessTokenScopeRule("deployment:write"),
-	"GET /api/deployments/hardware-types":               accessTokenScopeRule("deployment:read"),
-	"GET /api/deployments/locations":                    accessTokenScopeRule("deployment:read"),
-	"GET /api/deployments/available-replicas":           accessTokenScopeRule("deployment:read"),
-	"POST /api/deployments/price-estimation":            accessTokenScopeRule("deployment:read"),
-	"GET /api/deployments/check-name":                   accessTokenScopeRule("deployment:read"),
-	"POST /api/deployments/":                            accessTokenScopeRule("deployment:write"),
-	"GET /api/deployments/:id":                          accessTokenScopeRule("deployment:read"),
-	"GET /api/deployments/:id/logs":                     accessTokenScopeRule("deployment:read"),
-	"GET /api/deployments/:id/containers":               accessTokenScopeRule("deployment:read"),
-	"GET /api/deployments/:id/containers/:container_id": accessTokenScopeRule("deployment:read"),
-	"PUT /api/deployments/:id":                          accessTokenScopeRule("deployment:write"),
-	"PUT /api/deployments/:id/name":                     accessTokenScopeRule("deployment:write"),
-	"POST /api/deployments/:id/extend":                  accessTokenScopeRule("deployment:write"),
-	"DELETE /api/deployments/:id":                       accessTokenScopeRule("deployment:write"),
 
 	// router/relay-router.go
-	"POST /pg/chat/completions": accessTokenSessionRule,
 }
 
 var (

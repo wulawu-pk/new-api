@@ -21,7 +21,6 @@ import (
 	appI18n "github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
-	builtinplugins "github.com/QuantumNous/new-api/plugins"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -1499,33 +1498,6 @@ func TestResolvedTaskPluginIDsEnforcesPublicQueryContract(t *testing.T) {
 	}
 }
 
-func TestSunoFetchEmptyIDsReturnsSuccessfulEmptyArray(t *testing.T) {
-	source, err := builtinplugins.Source("sunoapi")
-	require.NoError(t, err)
-	plugin := compileTaskRoutePlugin(t, source)
-
-	nextHandlerCalled := false
-	router := gin.New()
-	router.POST(
-		"/suno/fetch",
-		pinTaskPluginRoute(plugin, 1),
-		PrepareTaskPluginRoute(),
-		func(c *gin.Context) {
-			nextHandlerCalled = true
-			c.Status(http.StatusTeapot)
-		},
-	)
-	request := httptest.NewRequest(http.MethodPost, "/suno/fetch", strings.NewReader(`{"ids":[]}`))
-	request.Header.Set("Content-Type", "application/json")
-	recorder := httptest.NewRecorder()
-
-	router.ServeHTTP(recorder, request)
-
-	assert.False(t, nextHandlerCalled)
-	assert.Equal(t, http.StatusOK, recorder.Code)
-	assert.JSONEq(t, `{"code":"success","message":"","data":[]}`, recorder.Body.String())
-}
-
 func TestPrepareTaskPluginRouteSurfacesDecodeHookMessage(t *testing.T) {
 	plugin := compileTaskRoutePlugin(t, `
 export const meta = {
@@ -2127,9 +2099,6 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 						{name: "ordinary images win by priority", ordinaryPriority: 20},
 						{name: "plugin images win by priority", pluginPriority: 20, wantPlugin: true},
 						{name: "type 61 plugin remains usable", pluginOnly: true, wantPlugin: true},
-						{name: "Alibaba legacy channel remains usable", legacy: true, pluginOnly: true, wantPlugin: true},
-						{name: "OpenAI can win against Alibaba for qwen-image-3.0", legacy: true, ordinaryPriority: 20},
-						{name: "Alibaba can win against OpenAI for qwen-image-3.0", legacy: true, pluginPriority: 20, wantPlugin: true},
 						{name: "bound New API uses plugin", pluginType: constant.ChannelTypeNewAPI, pluginPriority: 20, wantPlugin: true},
 						{name: "unbound New API uses ordinary relay", ordinaryType: constant.ChannelTypeNewAPI, decoderRejects: true},
 						{name: "unrelated type 61 cannot steal request", unrelated: true, pluginPriority: 20},

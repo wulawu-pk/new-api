@@ -20,16 +20,12 @@ import {
   Activity,
   Box,
   ClipboardList,
-  CreditCard,
   FileText,
-  FlaskConical,
   Key,
-  LayoutDashboard,
   ListTodo,
   MessageSquare,
   PlugZap,
   Radio,
-  ServerCog,
   Settings,
   ShieldCheck,
   Ticket,
@@ -58,11 +54,6 @@ export function useSidebarData(): SidebarData {
         title: t('Chat'),
         items: [
           {
-            title: t('Playground'),
-            url: '/playground',
-            icon: FlaskConical,
-          },
-          {
             title: t('Chat'),
             icon: MessageSquare,
             type: 'chat-presets',
@@ -75,13 +66,8 @@ export function useSidebarData(): SidebarData {
         items: [
           {
             title: t('Overview'),
-            url: '/dashboard/overview',
+            url: '/dashboard',
             icon: Activity,
-          },
-          {
-            title: t('Dashboard'),
-            url: '/dashboard/models',
-            icon: LayoutDashboard,
           },
           {
             title: t('API Keys'),
@@ -151,17 +137,6 @@ export function useSidebarData(): SidebarData {
             title: t('Redemption Codes'),
             url: '/redemption-codes',
             icon: Ticket,
-          },
-          {
-            title: t('Subscriptions'),
-            url: '/subscriptions',
-            icon: CreditCard,
-          },
-          {
-            title: t('System Info'),
-            url: '/system-info',
-            icon: ServerCog,
-            requiredRole: ROLE.SUPER_ADMIN,
           },
           {
             title: t('Task Plugins'),

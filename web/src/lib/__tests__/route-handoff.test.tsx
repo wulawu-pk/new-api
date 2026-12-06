@@ -188,12 +188,6 @@ describe('retired public routes', () => {
 })
 
 describe('landing page handoff', () => {
-  it('hands an installed setup wizard back to the static landing page', async () => {
-    await loadRouteAt('/setup')
-
-    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
-  })
-
   it('hands a signed-in redirect back to the static landing page', async () => {
     await loadRouteAt('/sign-in?redirect=/', true)
 
@@ -248,7 +242,7 @@ describe('landing page handoff', () => {
       </QueryClientProvider>
     )
 
-    expect(await screen.findByText('stock home page')).toBeVisible()
+    expect(await screen.findByText('peroai')).toBeVisible()
     expect(replace).not.toHaveBeenCalled()
     expect(reload).not.toHaveBeenCalled()
     view.unmount()
