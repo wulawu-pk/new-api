@@ -5587,6 +5587,7 @@
     "{{count}} FAQs deleted. Click \"Save Settings\" to apply.": "{{count}} FAQs deleted. Click \"Save Settings\" to apply.",
     "{{count}} announcements deleted. Click \"Save Settings\" to apply.": "{{count}} announcements deleted. Click \"Save Settings\" to apply.",
     "Gemini SDK base URL": "Gemini SDK base URL",
-    "Gemini REST /v1beta": "Gemini REST /v1beta"
+    "Gemini REST /v1beta": "Gemini REST /v1beta",
+    "Top up ¥1 = $1 credit": "Top up ¥1 = $1 credit"
   }
 }

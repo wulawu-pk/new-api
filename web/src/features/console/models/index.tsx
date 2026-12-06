@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -28,6 +29,7 @@ import { Input } from '@/components/ui/input'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { ConsolePageHeader } from '../shell/console-shell'
 import { GroupList } from './components/group-list'
@@ -41,6 +43,9 @@ type ConsoleModelsProps = {
   onGroupChange?: (key: string) => void
 }
 
+const RATE_PILL_CLASS =
+  'group inline-flex items-center gap-2 rounded-full border border-[rgb(var(--t-accent-rgb)/0.36)] bg-[rgb(var(--t-accent-rgb)/0.09)] px-3.5 py-1.5 text-[13px] font-medium text-(--t-accent) transition-colors hover:border-[rgb(var(--t-accent-rgb)/0.6)] hover:bg-[rgb(var(--t-accent-rgb)/0.15)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--t-accent)/60'
+
 /**
  * Model plaza (window 5). Groups are listed on the left and one group's
  * prices are shown on the right, so a group reads as one screen instead of
@@ -49,7 +54,8 @@ type ConsoleModelsProps = {
  * across groups.
  */
 export function ConsoleModels(props: ConsoleModelsProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const signedIn = useAuthStore((state) => Boolean(state.auth.user))
   const pricing = usePricingData()
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState(props.group ?? '')
@@ -90,6 +96,24 @@ export function ConsoleModels(props: ConsoleModelsProps) {
   }
 
   const loaded = !pricing.isLoading && !pricing.error
+  const rechargeHref = /^zh/i.test(i18n.language)
+    ? '/docs/recharge/'
+    : '/docs/en/recharge/'
+  const ratePillBody = (
+    <>
+      <span
+        aria-hidden='true'
+        className='size-1.5 shrink-0 rounded-full bg-(--t-accent) shadow-none dark:shadow-[0_0_8px_rgb(var(--t-accent-rgb)/0.65)]'
+      />
+      <span>{t('Top up ¥1 = $1 credit')}</span>
+      <span
+        aria-hidden='true'
+        className='font-mono text-[13px] leading-none opacity-65 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100'
+      >
+        ›
+      </span>
+    </>
+  )
 
   return (
     <>
@@ -98,6 +122,17 @@ export function ConsoleModels(props: ConsoleModelsProps) {
         description={t(
           'All usable models and their prices by group. Token prices are $ per 1M tokens, group ratio included.'
         )}
+        actions={
+          signedIn ? (
+            <Link to='/wallet' className={RATE_PILL_CLASS}>
+              {ratePillBody}
+            </Link>
+          ) : (
+            <a href={rechargeHref} className={RATE_PILL_CLASS}>
+              {ratePillBody}
+            </a>
+          )
+        }
       />
 
       {pricing.isLoading && (
