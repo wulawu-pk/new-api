@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +41,29 @@ func getScannerBufferSize() int {
 		return constant.StreamScannerMaxBufferMB << 20
 	}
 	return DefaultMaxScannerBufferSize
+}
+
+var (
+	sseDataPrefixBytes = []byte("data:")
+	sseDoneBytes       = []byte("[DONE]")
+	scannerBufPool     = sync.Pool{
+		New: func() any {
+			buf := make([]byte, InitialScannerBufferSize)
+			return &buf
+		},
+	}
+)
+
+func newPooledStreamScanner(reader io.Reader) (*bufio.Scanner, *[]byte) {
+	limit := getScannerBufferSize()
+	scanner := bufio.NewScanner(reader)
+	if limit >= InitialScannerBufferSize {
+		bufPtr := scannerBufPool.Get().(*[]byte)
+		scanner.Buffer(*bufPtr, limit)
+		return scanner, bufPtr
+	}
+	scanner.Buffer(make([]byte, limit), limit)
+	return scanner, nil
 }
 
 // NewStreamScanner shares relay scanner configuration. Callers buffering bounded
@@ -146,9 +168,9 @@ func scanResponseStream(c *gin.Context, resp *http.Response, info *relaycommon.R
 
 	streamingTimeout := time.Duration(constant.StreamingTimeout) * time.Second
 
+	scanner, scannerBuf := newPooledStreamScanner(resp.Body)
 	var (
 		stopChan    = make(chan bool, 3) // 增加缓冲区避免阻塞
-		scanner     = NewStreamScanner(resp.Body)
 		ticker      = time.NewTicker(streamingTimeout)
 		pingTicker  *time.Ticker
 		writeMutex  sync.Mutex     // Mutex to protect concurrent writes
@@ -174,11 +196,13 @@ func scanResponseStream(c *gin.Context, resp *http.Response, info *relaycommon.R
 		pingTicker = time.NewTicker(pingInterval)
 	}
 
-	logger.LogDebug(c, "relay timeout seconds: %d", common.RelayTimeout)
-	logger.LogDebug(c, "relay max idle conns: %d", common.RelayMaxIdleConns)
-	logger.LogDebug(c, "relay max idle conns per host: %d", common.RelayMaxIdleConnsPerHost)
-	logger.LogDebug(c, "streaming timeout seconds: %d", int64(streamingTimeout.Seconds()))
-	logger.LogDebug(c, "ping interval seconds: %d", int64(pingInterval.Seconds()))
+	if common.DebugEnabled {
+		logger.LogDebug(c, "relay timeout seconds: %d", common.RelayTimeout)
+		logger.LogDebug(c, "relay max idle conns: %d", common.RelayMaxIdleConns)
+		logger.LogDebug(c, "relay max idle conns per host: %d", common.RelayMaxIdleConnsPerHost)
+		logger.LogDebug(c, "streaming timeout seconds: %d", int64(streamingTimeout.Seconds()))
+		logger.LogDebug(c, "ping interval seconds: %d", int64(pingInterval.Seconds()))
+	}
 
 	cleanup := func() {
 		cleanupOnce.Do(func() {
@@ -194,6 +218,9 @@ func scanResponseStream(c *gin.Context, resp *http.Response, info *relaycommon.R
 			}
 
 			wg.Wait()
+			if scannerBuf != nil {
+				scannerBufPool.Put(scannerBuf)
+			}
 		})
 	}
 	// Ensure gin.Context is not returned to Gin's pool while any stream goroutine can still use it.
@@ -318,18 +345,22 @@ func scanResponseStream(c *gin.Context, resp *http.Response, info *relaycommon.R
 			}
 
 			ticker.Reset(streamingTimeout)
-			data := scanner.Text()
-			logger.LogDebug(c, "stream scanner data: %s", data)
+			raw := scanner.Bytes()
+			if common.DebugEnabled {
+				logger.LogDebug(c, "stream scanner data: %s", string(raw))
+			}
 
-			data, hasDataPrefix := strings.CutPrefix(data, "data:")
-			data = strings.TrimSpace(data)
-			if !hasDataPrefix && data != "[DONE]" && !(acceptJSON && strings.HasPrefix(data, "{")) {
+			raw, hasDataPrefix := bytes.CutPrefix(raw, sseDataPrefixBytes)
+			raw = bytes.TrimSpace(raw)
+			if len(raw) == 0 {
 				continue
 			}
-			if data == "" {
+			isDone := bytes.Equal(raw, sseDoneBytes)
+			if !hasDataPrefix && !isDone && !(acceptJSON && raw[0] == '{') {
 				continue
 			}
-			if data != "[DONE]" {
+			if !isDone {
+				data := string(raw)
 				info.SetFirstResponseTime()
 				info.ReceivedResponseCount++
 
@@ -342,7 +373,9 @@ func scanResponseStream(c *gin.Context, resp *http.Response, info *relaycommon.R
 				}
 			} else {
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
-				logger.LogDebug(c, "received [DONE], stopping scanner")
+				if common.DebugEnabled {
+					logger.LogDebug(c, "received [DONE], stopping scanner")
+				}
 				return
 			}
 		}

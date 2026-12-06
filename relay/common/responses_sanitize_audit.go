@@ -97,6 +97,9 @@ func getSanitizeAudit(c *gin.Context, key constant.ContextKey) *ResponsesSanitiz
 	if c == nil {
 		return nil
 	}
+	if a := peekSanitizeAudit(c, key); a != nil {
+		return a
+	}
 	auditInitMu.Lock()
 	defer auditInitMu.Unlock()
 	if a := peekSanitizeAudit(c, key); a != nil {

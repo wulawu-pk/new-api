@@ -2,6 +2,7 @@ package billingexpr
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/parser"
@@ -29,10 +30,25 @@ var ProviderUsageKeys = map[string]bool{
 	"context_usage_percentage": true,
 }
 
+var (
+	providerUsageCacheMu sync.RWMutex
+	providerUsageCache   = make(map[string]bool, 64)
+)
+
 // UsesOnlyProviderUsage reports whether an expression calls u() and every
 // call uses a literal key from ProviderUsageKeys. Dynamic keys, other keys and
 // expressions without u() return false.
 func UsesOnlyProviderUsage(exprStr string) bool {
+	if !strings.Contains(exprStr, "u") {
+		return false
+	}
+	providerUsageCacheMu.RLock()
+	if res, ok := providerUsageCache[exprStr]; ok {
+		providerUsageCacheMu.RUnlock()
+		return res
+	}
+	providerUsageCacheMu.RUnlock()
+
 	_, body := ParseExprVersion(exprStr)
 	tree, err := parser.Parse(body)
 	if err != nil {
@@ -55,5 +71,13 @@ func UsesOnlyProviderUsage(exprStr string) bool {
 		literal, ok := call.Arguments[0].(*ast.StringNode)
 		return !ok || !ProviderUsageKeys[strings.TrimSpace(literal.Value)]
 	}) != nil
-	return found && !other
+	res := found && !other
+
+	providerUsageCacheMu.Lock()
+	if len(providerUsageCache) >= maxCacheSize {
+		providerUsageCache = make(map[string]bool, 64)
+	}
+	providerUsageCache[exprStr] = res
+	providerUsageCacheMu.Unlock()
+	return res
 }

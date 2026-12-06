@@ -111,16 +111,27 @@ func usesRequestProbe(node ast.Node) bool {
 
 type cachedEntry struct {
 	prog          *vm.Program
+	fastOnce      sync.Once
+	fast          *fastProgram
 	usedVars      map[string]bool
 	usedUsageKeys map[string]bool
 	requestRules  []RequestRuleTrace
 	version       int
 	fixedPricing  bool
+	hasImageCount bool
+}
+
+func (e *cachedEntry) getFast() *fastProgram {
+	e.fastOnce.Do(func() {
+		e.fast = compileFastProgram(e.prog.Node())
+	})
+	return e.fast
 }
 
 var (
-	cacheMu sync.RWMutex
-	cache   = make(map[string]*cachedEntry, 64)
+	cacheMu     sync.RWMutex
+	cache       = make(map[string]*cachedEntry, 64)
+	cacheByExpr = make(map[string]*cachedEntry, 64)
 )
 
 // compileEnvPrototypeV1 is the v1 type-checking prototype used at compile time.
@@ -168,7 +179,21 @@ func getCompileEnv(version int) map[string]any {
 // CompileFromCache compiles an expression string, using a cached program when
 // available. The cache is keyed by the SHA-256 hex digest of the expression.
 func CompileFromCache(exprStr string) (*vm.Program, error) {
-	return compileFromCacheByHash(exprStr, ExprHashString(exprStr))
+	entry, err := compileEntryFromCache(exprStr)
+	if err != nil {
+		return nil, err
+	}
+	return entry.prog, nil
+}
+
+func compileEntryFromCache(exprStr string) (*cachedEntry, error) {
+	cacheMu.RLock()
+	if entry, ok := cacheByExpr[exprStr]; ok {
+		cacheMu.RUnlock()
+		return entry, nil
+	}
+	cacheMu.RUnlock()
+	return compileEntryFromCacheByHash(exprStr, ExprHashString(exprStr))
 }
 
 // CompileFromCacheByHash is like CompileFromCache but accepts a pre-computed
@@ -196,17 +221,20 @@ func compileEntryFromCacheByHash(exprStr, hash string) (*cachedEntry, error) {
 	version, body := ParseExprVersion(exprStr)
 	// Validate before optimization so unreachable fixed-price branches cannot
 	// bypass validation or a host's unsupported-protocol checks.
-	tree, err := parser.Parse(body)
-	if err != nil {
-		return nil, fmt.Errorf("expr compile error: %w", err)
-	}
-	fixedPricing := ast.Find(tree.Node, func(node ast.Node) bool {
-		identifier, ok := node.(*ast.IdentifierNode)
-		return ok && identifier.Value == "fixed"
-	}) != nil
-	if fixedPricing {
-		if err := validateFixedPricingTree(tree.Node); err != nil {
+	fixedPricing := false
+	if strings.Contains(body, "fixed") {
+		tree, err := parser.Parse(body)
+		if err != nil {
 			return nil, fmt.Errorf("expr compile error: %w", err)
+		}
+		fixedPricing = ast.Find(tree.Node, func(node ast.Node) bool {
+			identifier, ok := node.(*ast.IdentifierNode)
+			return ok && identifier.Value == "fixed"
+		}) != nil
+		if fixedPricing {
+			if err := validateFixedPricingTree(tree.Node); err != nil {
+				return nil, fmt.Errorf("expr compile error: %w", err)
+			}
 		}
 	}
 	patcher := &requestRulePatcher{}
@@ -218,19 +246,23 @@ func compileEntryFromCacheByHash(exprStr, hash string) (*cachedEntry, error) {
 		return nil, fmt.Errorf("expr compile error: %w", err)
 	}
 
+	usedVars, usedUsageKeys := extractUsedVarsAndKeys(prog)
 	entry := &cachedEntry{
 		prog:          prog,
-		usedVars:      extractUsedVars(prog),
-		usedUsageKeys: extractUsedUsageKeys(prog),
+		usedVars:      usedVars,
+		usedUsageKeys: usedUsageKeys,
 		requestRules:  patcher.requestRules,
 		version:       version,
 		fixedPricing:  fixedPricing,
+		hasImageCount: usedVars["image_count"],
 	}
 	cacheMu.Lock()
 	if len(cache) >= maxCacheSize {
 		cache = make(map[string]*cachedEntry, 64)
+		cacheByExpr = make(map[string]*cachedEntry, 64)
 	}
 	cache[hash] = entry
+	cacheByExpr[exprStr] = entry
 	cacheMu.Unlock()
 
 	return entry, nil
@@ -253,41 +285,35 @@ func ExprVersion(exprStr string) int {
 	return v
 }
 
-func extractUsedVars(prog *vm.Program) map[string]bool {
-	vars := make(map[string]bool)
-	node := prog.Node()
-	ast.Find(node, func(n ast.Node) bool {
-		if id, ok := n.(*ast.IdentifierNode); ok {
-			switch id.Value {
+func extractUsedVarsAndKeys(prog *vm.Program) (map[string]bool, map[string]bool) {
+	vars := make(map[string]bool, 12)
+	var keys map[string]bool
+	ast.Find(prog.Node(), func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.IdentifierNode:
+			switch node.Value {
 			case requestRuleTraceFunction, requestRuleTraceIntFunction:
 				return false
 			}
-			vars[id.Value] = true
+			vars[node.Value] = true
+		case *ast.CallNode:
+			if len(node.Arguments) == 1 {
+				if callee, ok := node.Callee.(*ast.IdentifierNode); ok && callee.Value == "u" {
+					if literal, ok := node.Arguments[0].(*ast.StringNode); ok {
+						if keys == nil {
+							keys = make(map[string]bool, 4)
+						}
+						keys[strings.TrimSpace(literal.Value)] = true
+					}
+				}
+			}
 		}
 		return false
 	})
-	return vars
-}
-
-func extractUsedUsageKeys(prog *vm.Program) map[string]bool {
-	keys := make(map[string]bool)
-	ast.Find(prog.Node(), func(node ast.Node) bool {
-		call, ok := node.(*ast.CallNode)
-		if !ok || len(call.Arguments) != 1 {
-			return false
-		}
-		callee, ok := call.Callee.(*ast.IdentifierNode)
-		if !ok || callee.Value != "u" {
-			return false
-		}
-		literal, ok := call.Arguments[0].(*ast.StringNode)
-		if !ok {
-			return false
-		}
-		keys[strings.TrimSpace(literal.Value)] = true
-		return false
-	})
-	return keys
+	if keys == nil {
+		keys = make(map[string]bool)
+	}
+	return vars, keys
 }
 
 // UsedVars returns the set of identifier names referenced by an expression.
@@ -352,6 +378,15 @@ func UsedUsageKeys(exprStr string) map[string]bool {
 // Called when billing rules are updated.
 func InvalidateCache() {
 	cacheMu.Lock()
-	cache = make(map[string]*cachedEntry, 64)
+	clear(cache)
+	clear(cacheByExpr)
 	cacheMu.Unlock()
+
+	tierPriceCacheMu.Lock()
+	clear(tierPriceCache)
+	tierPriceCacheMu.Unlock()
+
+	providerUsageCacheMu.Lock()
+	clear(providerUsageCache)
+	providerUsageCacheMu.Unlock()
 }
