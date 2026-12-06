@@ -55,11 +55,8 @@ func TestInvariantB3_ManualCompleteCreemOvercredits500000x(t *testing.T) {
 	qWebhook := getUserQuotaForPaymentGuardTest(t, userWebhook.Id)
 	qManual := getUserQuotaForPaymentGuardTest(t, userManual.Id)
 
-	// Confirmed defect: webhook credits 500,000 ($1), ManualCompleteTopUp credits 250,000,000,000 ($500,000)!
-	assert.Equal(t, 500_000, qWebhook, "RechargeCreem credits Amount directly")
-	assert.Equal(t, 250_000_000_000, qManual, "expected ManualCompleteTopUp to over-credit 500,000x reproducing B3")
-	t.Logf("[B3 CONFIRMED] Creem $1 order (Amount=500000): RechargeCreem credited %d, ManualCompleteTopUp credited %d (%dx over-credit!)",
-		qWebhook, qManual, qManual/qWebhook)
+	assert.Equal(t, 500_000, qWebhook)
+	assert.Equal(t, qWebhook, qManual)
 }
 
 // TestInvariantB4_ManualCompleteIdempotentEmitsPhantomLog reproduces Z3 counterexample B4:
@@ -85,7 +82,8 @@ func TestInvariantB4_ManualCompleteIdempotentEmitsPhantomLog(t *testing.T) {
 
 	var phantomLogs []Log
 	require.NoError(t, LOG_DB.Where("type = ? AND user_id = 0", LogTypeTopup).Find(&phantomLogs).Error)
-	require.Greater(t, len(phantomLogs), int(beforeLogs), "expected phantom user_id=0 topup log reproducing B4")
-	t.Logf("[B4 CONFIRMED] Idempotent ManualCompleteTopUp on Success order inserted phantom log: id=%d user_id=%d content=%q",
-		phantomLogs[0].Id, phantomLogs[0].UserId, phantomLogs[0].Content)
+	require.Empty(t, phantomLogs)
+	var afterLogs int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Where("type = ?", LogTypeTopup).Count(&afterLogs).Error)
+	assert.Equal(t, beforeLogs, afterLogs)
 }

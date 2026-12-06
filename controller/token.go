@@ -42,6 +42,7 @@ type tokenRequest struct {
 	// When the submitted quota equals it, the quota is left alone, so a rename
 	// never restores spend; when it differs, the write is compare-and-set
 	// against it and a concurrent change answers token_conflict.
+	ExpectedUsedQuota      *int  `json:"expected_used_quota"`
 	ExpectedRemainQuota    *int  `json:"expected_remain_quota"`
 	ExpectedUnlimitedQuota *bool `json:"expected_unlimited_quota"`
 	// peroai: the configuration the editor saw when it opened the token
@@ -615,12 +616,12 @@ func UpdateToken(c *gin.Context) {
 		}
 		expected := &model.TokenColumnExpectation{}
 		if request.ExpectedRemainQuota != nil && request.ExpectedUnlimitedQuota != nil {
-			seen := &model.TokenQuotaExpectation{RemainQuota: *request.ExpectedRemainQuota, UnlimitedQuota: *request.ExpectedUnlimitedQuota}
+			seen := &model.TokenQuotaExpectation{UsedQuota: request.ExpectedUsedQuota, RemainQuota: *request.ExpectedRemainQuota, UnlimitedQuota: *request.ExpectedUnlimitedQuota}
 			if token.RemainQuota == seen.RemainQuota && token.UnlimitedQuota == seen.UnlimitedQuota {
 				// The editor did not touch the quota: keep whatever the row holds now.
 				dropColumns("remain_quota", "unlimited_quota")
-			} else if previous.RemainQuota != seen.RemainQuota || previous.UnlimitedQuota != seen.UnlimitedQuota {
-				respondTokenConflict(c)
+			} else if !seen.Matches(&previous) {
+				respondQuotaConflict(c, seen)
 				return
 			}
 			_, remainChanged := columns["remain_quota"]
@@ -742,6 +743,7 @@ type tokenPatchRequest struct {
 	RemainQuota            *int    `json:"remain_quota"`
 	UnlimitedQuota         *bool   `json:"unlimited_quota"`
 	AllowUserQuotaQuery    *bool   `json:"allow_user_quota_query"`
+	ExpectedUsedQuota      *int    `json:"expected_used_quota"`
 	ExpectedRemainQuota    *int    `json:"expected_remain_quota"`
 	ExpectedUnlimitedQuota *bool   `json:"expected_unlimited_quota"`
 }
@@ -855,11 +857,12 @@ func PatchToken(c *gin.Context) {
 	var expected *model.TokenColumnExpectation
 	if quotaChange {
 		quota := &model.TokenQuotaExpectation{
+			UsedQuota:      request.ExpectedUsedQuota,
 			RemainQuota:    *request.ExpectedRemainQuota,
 			UnlimitedQuota: *request.ExpectedUnlimitedQuota,
 		}
-		if previous.RemainQuota != quota.RemainQuota || previous.UnlimitedQuota != quota.UnlimitedQuota {
-			respondTokenConflict(c)
+		if !quota.Matches(&previous) {
+			respondQuotaConflict(c, quota)
 			return
 		}
 		expected = &model.TokenColumnExpectation{Quota: quota}
@@ -909,7 +912,7 @@ func applyTokenColumns(c *gin.Context, token *model.Token, userId int, columns m
 			return false
 		}
 		if !expected.Matches(current) {
-			respondTokenConflict(c)
+			respondQuotaConflict(c, expected.Quota)
 			return false
 		}
 	}
@@ -917,7 +920,21 @@ func applyTokenColumns(c *gin.Context, token *model.Token, userId int, columns m
 }
 
 func respondTokenConflict(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
+	respondTokenConflictStatus(c, http.StatusOK)
+}
+
+// Legacy editors expect HTTP 200 plus token_conflict. Editors opting into
+// the used-quota CAS receive an HTTP conflict as well.
+func respondQuotaConflict(c *gin.Context, quota *model.TokenQuotaExpectation) {
+	if quota != nil && quota.UsedQuota != nil {
+		respondTokenConflictStatus(c, http.StatusConflict)
+		return
+	}
+	respondTokenConflict(c)
+}
+
+func respondTokenConflictStatus(c *gin.Context, status int) {
+	c.JSON(status, gin.H{
 		"success": false,
 		"code":    "token_conflict",
 		"message": i18n.T(c, i18n.MsgTokenQuotaConflict),

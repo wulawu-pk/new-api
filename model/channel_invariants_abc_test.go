@@ -57,10 +57,8 @@ func TestInvariantC3_AutoRecoveryReEnablesManuallyDisabledChannel(t *testing.T) 
 	var finalAbility Ability
 	require.NoError(t, DB.Where("channel_id = ?", channel.Id).First(&finalAbility).Error)
 
-	// Confirmed defect: automatic recovery silently overwrote ManuallyDisabled (2) -> Enabled (1) and re-enabled abilities!
-	assert.True(t, autoEnableChanged, "expected UpdateChannelStatus(Enabled) to succeed reproducing C3")
-	assert.Equal(t, common.ChannelStatusEnabled, finalChannel.Status, "expected manually disabled channel to be re-enabled reproducing C3")
-	assert.True(t, finalAbility.Enabled, "expected ability row to be re-enabled reproducing C3")
-	t.Logf("[C3 CONFIRMED] Admin set status=%d (ManuallyDisabled), then automatic UpdateChannelStatus(Enabled) returned changed=%v -> DB status=%d (Enabled), ability.enabled=%v",
-		afterAdmin.Status, autoEnableChanged, finalChannel.Status, finalAbility.Enabled)
+	assert.False(t, autoEnableChanged)
+	assert.Equal(t, common.ChannelStatusManuallyDisabled, finalChannel.Status)
+	assert.False(t, finalAbility.Enabled)
+	assert.True(t, UpdateChannelStatusManual(channel.Id, "", common.ChannelStatusEnabled, "admin enable"))
 }

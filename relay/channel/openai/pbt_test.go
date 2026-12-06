@@ -26,14 +26,12 @@ type stopCase struct {
 }
 
 func genStopCaseMultiByte(r *rand.Rand) stopCase {
-	// Generate 1..4 stop sequences with byte length >= 2 (single-byte stops
-	// trigger a real index-out-of-range panic in chat_stop.go:74, which is
-	// explicitly captured in TestPBT_ChatStopSingleByteStopPanic_KnownBug).
+	// Mix short ASCII stops with longer UTF-8 sequences.
 	numStops := pbt.IntRange(r, 1, 4)
 	stops := make([]string, 0, numStops)
 	for i := 0; i < numStops; i++ {
 		if pbt.Bool(r) {
-			stops = append(stops, pbt.Pick(r, "END", "STOP", "\n\n", "###", "停止", "🚀END", "</end>", "ab"))
+			stops = append(stops, pbt.Pick(r, ".", "!", "END", "STOP", "\n\n", "###", "停止", "🚀END", "</end>", "ab"))
 		} else {
 			s := pbt.UTF8String(r, 2, 6)
 			for len(s) < 2 {
@@ -102,7 +100,7 @@ func runStreamStop(stops []string, chunks []string) (assembled string, hit bool,
 		}
 	}
 	finalFrame := `{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`
-	if f.hit {
+	if f.hits[0] {
 		finalFrame = f.FilterChunk(finalFrame)
 	} else {
 		finalFrame = f.InjectTail(finalFrame)
@@ -113,7 +111,7 @@ func runStreamStop(stops []string, chunks []string) (assembled string, hit bool,
 			sb.WriteString(tail.String())
 		}
 	}
-	return sb.String(), f.hit, gjson.Get(finalFrame, "choices.0.finish_reason").String(), nil
+	return sb.String(), f.hits[0], gjson.Get(finalFrame, "choices.0.finish_reason").String(), nil
 }
 
 func TestPBT_ChatStopStreamEquivalence(t *testing.T) {
@@ -213,37 +211,17 @@ func TestPBT_ChatStopMalformedJSONSafe(t *testing.T) {
 	})
 }
 
-// TestPBT_ChatStopSingleByteStopPanic_KnownBug documents a genuine production
-// defect discovered by TestPBT_ChatStopStreamEquivalence:
-// When all client stop sequences have byte length 1 (e.g. "\n", ".", "a"),
-// newChatStopFilter sets f.hold = 0. Then feed() computes
-// keep = len(pending) - f.hold == len(pending) and evaluates
-// utf8.RuneStart(pending[keep]) at chat_stop.go:74 -> runtime index out of range panic!
-func TestPBT_ChatStopSingleByteStopPanic_KnownBug(t *testing.T) {
-	panicked := 0
-	total := 0
-	for _, stop := range []string{"\n", ".", ",", ";", "!", "a", "Z", "0"} {
-		for _, chunk := range []string{"hello", "中文", "🚀", "x"} {
-			if strings.Contains(chunk, stop) {
-				continue
+// Regression: a one-byte stop has no lookbehind, including on UTF-8 chunks.
+func TestPBT_ChatStopSingleByteEquivalence(t *testing.T) {
+	for _, stop := range []string{"\n", ".", "a"} {
+		for _, chunks := range [][]string{{"hello", "中文🚀"}, {"中文🚀", stop, "more"}} {
+			want, hit := trimChatStopContent(strings.Join(chunks, ""), []string{stop})
+			got, streamHit, _, err := runStreamStop([]string{stop}, chunks)
+			if err != nil || got != want || streamHit != hit {
+				t.Fatalf("stop=%q: got (%q,%v,%v), want (%q,%v)", stop, got, streamHit, err, want, hit)
 			}
-			total++
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						panicked++
-					}
-				}()
-				f := newChatStopFilter(stopTestInfo([]string{stop}))
-				raw, _ := json.Marshal(chunk)
-				_ = f.FilterChunk(`{"choices":[{"index":0,"delta":{"content":` + string(raw) + `}}]}`)
-			}()
 		}
 	}
-	if panicked != total {
-		t.Fatalf("expected known bug panic on %d/%d single-byte stop cases, got %d (if fixed, merge single-byte stops back into TestPBT_ChatStopStreamEquivalence!)", total, total, panicked)
-	}
-	t.Logf("CONFIRMED REAL BUG (chat_stop.go:74): %d/%d single-byte stop sequence cases panicked with index out of range when f.hold == 0", panicked, total)
 }
 
 // FuzzChatStopStreamEquivalence is a native Go fuzz target for stop truncation.

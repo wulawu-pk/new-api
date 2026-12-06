@@ -65,7 +65,7 @@ func TestOpenAIPerfEquivalenceBoundaries(t *testing.T) {
 		require.Len(t, parsed.Choices, 2)
 		assert.Equal(t, "line1", parsed.Choices[0].Delta.Content)
 		assert.Equal(t, "stop", parsed.Choices[0].FinishReason)
-		assert.Equal(t, "", parsed.Choices[1].Delta.Content)
+		assert.Equal(t, "second ", parsed.Choices[1].Delta.Content)
 		assert.Equal(t, "stop", parsed.Choices[1].FinishReason)
 	})
 

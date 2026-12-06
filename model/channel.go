@@ -766,7 +766,7 @@ const manualChannelStatusAttempts = 3
 // first, the update is dropped and false is returned without touching the
 // memory cache, the abilities table, or notifications.
 func UpdateChannelStatus(channelId int, usingKey string, status int, reason string) bool {
-	return updateChannelStatus(channelId, usingKey, status, reason, 1)
+	return updateChannelStatus(channelId, usingKey, status, reason, false)
 }
 
 // UpdateChannelStatusManual applies an administrator's status change. It uses
@@ -774,10 +774,14 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 // tries again, so the administrator's decision wins over a concurrent
 // automatic change while still never writing from a stale snapshot.
 func UpdateChannelStatusManual(channelId int, usingKey string, status int, reason string) bool {
-	return updateChannelStatus(channelId, usingKey, status, reason, manualChannelStatusAttempts)
+	return updateChannelStatus(channelId, usingKey, status, reason, true)
 }
 
-func updateChannelStatus(channelId int, usingKey string, status int, reason string, attempts int) bool {
+func updateChannelStatus(channelId int, usingKey string, status int, reason string, manual bool) bool {
+	attempts := 1
+	if manual {
+		attempts = manualChannelStatusAttempts
+	}
 	if common.MemoryCacheEnabled {
 		channelStatusLock.Lock()
 		defer channelStatusLock.Unlock()
@@ -791,7 +795,7 @@ func updateChannelStatus(channelId int, usingKey string, status int, reason stri
 	defer pollingLock.Unlock()
 
 	for attempt := 0; attempt < attempts; attempt++ {
-		changed, err := tryUpdateChannelStatus(channelId, usingKey, status, reason, attempt == 0)
+		changed, err := tryUpdateChannelStatus(channelId, usingKey, status, reason, attempt == 0, manual)
 		if errors.Is(err, errChannelStatusConflict) {
 			common.SysLog(common.LogText("channel status changed concurrently, update skipped: channel_id=%d, status=%d, attempt=%d", channelId, status, attempt+1))
 			continue
@@ -805,7 +809,7 @@ func updateChannelStatus(channelId int, usingKey string, status int, reason stri
 // writes it conditionally. It returns errChannelStatusConflict when the stored
 // status changed after the read. The memory cache is touched only after the
 // database write committed.
-func tryUpdateChannelStatus(channelId int, usingKey string, status int, reason string, useCache bool) (bool, error) {
+func tryUpdateChannelStatus(channelId int, usingKey string, status int, reason string, useCache, manual bool) (bool, error) {
 	if common.MemoryCacheEnabled && useCache {
 		channelCache, _ := CacheGetChannel(channelId)
 		if channelCache == nil {
@@ -813,7 +817,7 @@ func tryUpdateChannelStatus(channelId int, usingKey string, status int, reason s
 		}
 		// A request failure must not replace an admin's manual disable;
 		// otherwise automatic recovery could re-enable the channel later.
-		if status == common.ChannelStatusAutoDisabled && channelCache.Status == common.ChannelStatusManuallyDisabled {
+		if !manual && channelCache.Status == common.ChannelStatusManuallyDisabled {
 			return false, nil
 		}
 		// 如果缓存渠道存在，且状态已是目标状态，直接返回
@@ -827,7 +831,7 @@ func tryUpdateChannelStatus(channelId int, usingKey string, status int, reason s
 		return false, nil
 	}
 	// Check the stored row too, since this node's cache may be stale.
-	if status == common.ChannelStatusAutoDisabled && channel.Status == common.ChannelStatusManuallyDisabled {
+	if !manual && channel.Status == common.ChannelStatusManuallyDisabled {
 		return false, nil
 	}
 	// A manual channel operation must replace the exhaustion reason even

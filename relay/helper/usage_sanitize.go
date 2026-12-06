@@ -117,6 +117,10 @@ func SanitizeCompatibleChatUsage(payload []byte, drop func(string)) []byte {
 	if start >= len(payload) || payload[start] != '{' {
 		return payload
 	}
+	// Duplicate parent keys need projection as well as duplicate usage fields.
+	if (bytes.Count(payload, kwUsage) > 1 || bytes.Contains(payload, kwEscU)) && countUsageKeyBytes(payload, start, "usage") > 1 {
+		return sanitizeUsageAtCompiled(payload, "usage", compatibleChatUsageCompiled, "", drop)
+	}
 	// Quick structural check: if there is no top-level "usage" object at all,
 	// return payload without running full JSON validation.
 	hasUsageObj := false
@@ -185,6 +189,9 @@ func appendRebuiltUsage(dst, b []byte, objStart int, schema *compiledUsageSchema
 			return true
 		}
 		if seen&f.bit != 0 {
+			if drop != nil {
+				drop(prefix + name)
+			}
 			return true
 		}
 		seen |= f.bit
@@ -307,6 +314,9 @@ func appendRebuiltUsageValidated(dst, b []byte, objStart int, schema *compiledUs
 				seen |= f.bit
 			}
 		} else if seen&f.bit != 0 {
+			if drop != nil {
+				drop(prefix + name)
+			}
 			if !isNull {
 				vEnd = validJSONValue(b, vStart, 0)
 				if vEnd < 0 {
@@ -561,9 +571,19 @@ func SanitizeClaudeUsageAt(payload []byte, path string, delta bool, drop func(st
 	return sanitizeUsageAtCompiled(payload, path, schema, "usage.", drop)
 }
 
+func sanitizeAmbiguousClaudeEnvelope(payload []byte) []byte {
+	payload = normalizeClaudeIDs(payload, true)
+	payload = SanitizeClaudeUsageAt(payload, "message.usage", false, nil)
+	return SanitizeClaudeUsageAt(payload, "usage", gjson.GetBytes(payload, "type").String() == "message_delta", nil)
+}
+
 // ClaudeUsageForClient applies the appropriate public usage schema after
 // settlement data has been captured. It never mutates the original DTO.
 func ClaudeUsageForClient(c *gin.Context, payload []byte) []byte {
+	payload, ambiguous := canonicalClaudeType(payload)
+	if ambiguous {
+		return sanitizeAmbiguousClaudeEnvelope(payload)
+	}
 	if !bytes.Contains(payload, kwUsage) && !bytes.Contains(payload, kwMessage) && !bytes.Contains(payload, kwEscU) {
 		return payload
 	}
@@ -592,7 +612,7 @@ func ClaudeUsageForClient(c *gin.Context, payload []byte) []byte {
 	})
 
 	if eventType == "message" || eventType == "message_start" {
-		payload = NormalizeClaudeMessageID(payload)
+		payload = normalizeClaudeIDs(payload, false)
 	}
 	if eventType == "message_start" {
 		if !hasMessage {

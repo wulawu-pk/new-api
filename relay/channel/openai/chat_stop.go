@@ -26,9 +26,8 @@ type chatStopFilter struct {
 	firstMask [4]uint64
 	hold      int // 每路要多留的字节数 = 最长停止词长度 - 1，防止停止词跨块
 	buf0      []byte
-	hasBuf0   bool
 	bufs      map[int][]byte
-	hit       bool
+	hits      map[int]bool
 }
 
 func newChatStopFilter(info *relaycommon.RelayInfo) *chatStopFilter {
@@ -109,18 +108,13 @@ func findEarliestStopBytes(b []byte, stops [][]byte, firstMask [4]uint64) int {
 
 func (f *chatStopFilter) getBuf(idx int) []byte {
 	if idx == 0 {
-		f.hasBuf0 = true
 		return f.buf0
-	}
-	if f.bufs == nil {
-		f.bufs = make(map[int][]byte, 2)
 	}
 	return f.bufs[idx]
 }
 
 func (f *chatStopFilter) setBuf(idx int, b []byte) {
 	if idx == 0 {
-		f.hasBuf0 = true
 		f.buf0 = b
 		return
 	}
@@ -137,11 +131,17 @@ func (f *chatStopFilter) feedSplit(idx int, chunk []byte) (pending, emit, remain
 	buf := append(f.getBuf(idx), chunk...)
 	cut := findEarliestStopBytes(buf, f.stopsB, f.firstMask)
 	if cut >= 0 {
-		f.hit = true
+		if f.hits == nil {
+			f.hits = make(map[int]bool)
+		}
+		f.hits[idx] = true
 		return buf, buf[:cut], nil, true
 	}
 	if len(buf) <= f.hold {
 		return buf, nil, buf, false
+	}
+	if f.hold == 0 {
+		return buf, buf, nil, false
 	}
 	keep := len(buf) - f.hold
 	for keep > 0 && !utf8.RuneStart(buf[keep]) {
@@ -264,8 +264,14 @@ func (f *chatStopFilter) FilterChunk(data string) string {
 		contentEsc := false
 		frStart, frEnd := -1, -1
 		frEsc := false
+		indexSeen := false
 
 		_, _ = helper.JSONObjectEach(b, cStart, func(kStart, kEnd int, kEsc bool, vStart, vEnd int) bool {
+			if !indexSeen && helper.JSONKeyEquals(b, kStart, kEnd, kEsc, "index") {
+				indexSeen = true
+				idx = int(gjson.ParseBytes(b[vStart:vEnd]).Int())
+				return true
+			}
 			if deltaStart < 0 && helper.JSONKeyEquals(b, kStart, kEnd, kEsc, "delta") {
 				deltaStart, deltaEnd = vStart, vEnd
 				if b[vStart] == '{' {
@@ -303,7 +309,7 @@ func (f *chatStopFilter) FilterChunk(data string) string {
 
 		isLengthFR := frStart >= 0 && helper.JSONStringValue(b, frStart, frEnd, frEsc) == "length"
 
-		if f.hit {
+		if f.hits[idx] {
 			if hasContent && len(contentBytes) > 0 {
 				edits = append(edits, byteEdit{
 					from: deltaStart,
@@ -374,37 +380,48 @@ func (f *chatStopFilter) FilterChunk(data string) string {
 // InjectTail 在流结束时把还压着的最后几个字补进末端数据块（通常是没有
 // 正文的 finish 块）。没命中停止词时调用。
 func (f *chatStopFilter) InjectTail(data string) string {
-	if f == nil || f.hit || (!f.hasBuf0 && len(f.bufs) == 0) {
+	if f == nil || (len(f.buf0) == 0 && len(f.bufs) == 0) || !gjson.Valid(data) {
+		return data
+	}
+	choices := gjson.Get(data, "choices")
+	if !choices.IsArray() {
 		return data
 	}
 	out := data
-	created := false
-	injectOne := func(idx int, tail string) {
-		if tail == "" {
+	count := 0
+	inject := func(pos, idx int, choice gjson.Result) {
+		buf := f.getBuf(idx)
+		if len(buf) == 0 || f.hits[idx] {
 			return
 		}
-		pos := strconv.Itoa(idx)
-		if !gjson.Valid(out) || !gjson.Get(out, "choices").IsArray() {
-			if !created {
-				out = `{"choices":[{"index":0,"delta":{}}]}`
-				created = true
-			}
-			pos = "0"
+		path := "choices." + strconv.Itoa(pos)
+		out, _ = sjson.Set(out, path+".delta.content", choice.Get("delta.content").String()+string(buf))
+		if !choice.Get("index").Exists() {
+			out, _ = sjson.Set(out, path+".index", idx)
 		}
-		out, _ = sjson.Set(out, "choices."+pos+".delta.content", tail)
-		if idxRes := gjson.Get(out, "choices."+pos+".index"); !idxRes.Exists() {
-			out, _ = sjson.Set(out, "choices."+pos+".index", idx)
-		}
+		f.setBuf(idx, buf[:0])
 	}
-	if f.hasBuf0 {
-		tail := string(f.buf0)
-		f.buf0 = f.buf0[:0]
-		injectOne(0, tail)
+	choices.ForEach(func(key, choice gjson.Result) bool {
+		pos := int(key.Int())
+		idx := pos
+		if index := choice.Get("index"); index.Exists() {
+			idx = int(index.Int())
+		}
+		inject(pos, idx, choice)
+		count++
+		return true
+	})
+	// Usage-only or sparse final frame: append missing choices, never use
+	// a logical choice index as an array offset.
+	if len(f.buf0) > 0 {
+		inject(count, 0, gjson.Result{})
+		count++
 	}
 	for idx, buf := range f.bufs {
-		tail := string(buf)
-		f.bufs[idx] = buf[:0]
-		injectOne(idx, tail)
+		if len(buf) > 0 && !f.hits[idx] {
+			inject(count, idx, gjson.Result{})
+			count++
+		}
 	}
 	return out
 }

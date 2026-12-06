@@ -16,7 +16,44 @@ var (
 // NormalizeClaudeMessageID rewrites only the ID string tokens of a Claude
 // message or message_start, leaving the original payload untouched.
 func NormalizeClaudeMessageID(payload []byte) []byte {
-	if !bytes.Contains(payload, kwMessage) && !bytes.Contains(payload, kwEscU) {
+	payload, ambiguous := canonicalClaudeType(payload)
+	if ambiguous {
+		return sanitizeAmbiguousClaudeEnvelope(payload)
+	}
+	return normalizeClaudeIDs(payload, false)
+}
+
+// Canonicalize only ambiguous envelopes. Keep the first discriminator and
+// let callers sanitize both possible message locations in that case.
+func canonicalClaudeType(payload []byte) ([]byte, bool) {
+	if bytes.Count(payload, []byte(`"type"`)) < 2 && !bytes.Contains(payload, kwEscU) {
+		return payload, false
+	}
+	start := skipJSONWS(payload, 0)
+	if start >= len(payload) || payload[start] != '{' || countUsageKeyBytes(payload, start, "type") < 2 || !gjson.ValidBytes(payload) {
+		return payload, false
+	}
+	out := make([]byte, 1, len(payload))
+	out[0] = '{'
+	seen := false
+	_, _ = jsonObjectEach(payload, start, func(ks, ke int, esc bool, _, ve int) bool {
+		if jsonKeyEquals(payload, ks, ke, esc, "type") {
+			if seen {
+				return true
+			}
+			seen = true
+		}
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+		out = append(out, payload[ks:ve]...)
+		return true
+	})
+	return append(out, '}'), true
+}
+
+func normalizeClaudeIDs(payload []byte, ambiguous bool) []byte {
+	if !ambiguous && !bytes.Contains(payload, kwMessage) && !bytes.Contains(payload, kwEscU) {
 		return payload
 	}
 	start := skipJSONWS(payload, 0)
@@ -48,16 +85,20 @@ func NormalizeClaudeMessageID(payload []byte) []byte {
 			return true
 		}
 		if payload[vStart] == '"' && jsonKeyEquals(payload, kStart, kEnd, kEsc, "id") {
-			if (!sawType || kind == 1) && claudeIDMayNeedRewrite(payload, vStart, vEnd) {
+			if (ambiguous || !sawType || kind == 1) && claudeIDMayNeedRewrite(payload, vStart, vEnd) {
 				rootIDs = append(rootIDs, idSpan{from: vStart, to: vEnd})
 			}
 			return true
 		}
-		if payload[vStart] == '{' && (!sawType || kind == 2) && jsonKeyEquals(payload, kStart, kEnd, kEsc, "message") {
+		if payload[vStart] == '{' && (ambiguous || !sawType || kind == 2) && jsonKeyEquals(payload, kStart, kEnd, kEsc, "message") {
 			_, _ = jsonObjectEach(payload, vStart, func(mkStart, mkEnd int, mkEsc bool, mvStart, mvEnd int) bool {
 				if payload[mvStart] == '"' && jsonKeyEquals(payload, mkStart, mkEnd, mkEsc, "id") {
 					if claudeIDMayNeedRewrite(payload, mvStart, mvEnd) {
-						msgIDs = append(msgIDs, idSpan{from: mvStart, to: mvEnd})
+						if ambiguous {
+							rootIDs = append(rootIDs, idSpan{from: mvStart, to: mvEnd})
+						} else {
+							msgIDs = append(msgIDs, idSpan{from: mvStart, to: mvEnd})
+						}
 					}
 				}
 				return true
@@ -66,11 +107,11 @@ func NormalizeClaudeMessageID(payload []byte) []byte {
 		return true
 	})
 
-	if !ok || objEnd < 0 || kind == 0 || skipJSONWS(payload, objEnd) != len(payload) {
+	if !ok || objEnd < 0 || (!ambiguous && kind == 0) || skipJSONWS(payload, objEnd) != len(payload) {
 		return payload
 	}
 	spans := rootIDs
-	if kind == 2 {
+	if !ambiguous && kind == 2 {
 		spans = msgIDs
 	}
 	if len(spans) == 0 {

@@ -210,6 +210,9 @@ func smokeTestExpr(exprStr string) error {
 	vectors := []billingexpr.TokenParams{
 		{P: 0, C: 0, Len: 0},
 		{P: 1000, C: 1000, Len: 1000},
+		{P: 100, C: 10000, Len: 100},
+		{C: 1000},
+		{P: 100, C: 10, CR: 200, CC: 300, Len: 600},
 		{P: 100000, C: 100000, Len: 100000},
 		{P: 1000000, C: 1000000, Len: 1000000},
 		{P: 300, C: 100, Len: 1000, CR: 100, Img: 400, ImgCR: 200},

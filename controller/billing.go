@@ -8,22 +8,31 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Both dashboard routes use TokenAuth. Only return account-wide statistics
+// when the authenticated token explicitly allows them.
+func dashboardQuotaToken(c *gin.Context) (*model.Token, error) {
+	token, err := model.GetTokenById(c.GetInt("token_id"))
+	if err != nil || common.DisplayTokenStatEnabled || !token.AllowUserQuotaQuery {
+		return token, err
+	}
+	return nil, nil
+}
+
 func GetSubscription(c *gin.Context) {
 	var remainQuota int
 	var usedQuota int
-	var err error
-	var token *model.Token
+	token, err := dashboardQuotaToken(c)
 	var expiredTime int64
-	if common.DisplayTokenStatEnabled {
-		tokenId := c.GetInt("token_id")
-		token, err = model.GetTokenById(tokenId)
+	if err == nil && token != nil {
 		expiredTime = token.ExpiredTime
 		remainQuota = token.RemainQuota
 		usedQuota = token.UsedQuota
-	} else {
+	} else if err == nil {
 		userId := c.GetInt("id")
 		remainQuota, err = model.GetUserQuota(userId, false)
-		usedQuota, err = model.GetUserUsedQuota(userId)
+		if err == nil {
+			usedQuota, err = model.GetUserUsedQuota(userId)
+		}
 	}
 	if expiredTime <= 0 {
 		expiredTime = 0
@@ -70,13 +79,10 @@ func GetSubscription(c *gin.Context) {
 
 func GetUsage(c *gin.Context) {
 	var quota int
-	var err error
-	var token *model.Token
-	if common.DisplayTokenStatEnabled {
-		tokenId := c.GetInt("token_id")
-		token, err = model.GetTokenById(tokenId)
+	token, err := dashboardQuotaToken(c)
+	if err == nil && token != nil {
 		quota = token.UsedQuota
-	} else {
+	} else if err == nil {
 		userId := c.GetInt("id")
 		quota, err = model.GetUserUsedQuota(userId)
 	}

@@ -38,7 +38,7 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 	cc1h := float64(0)
 	cc12h := float64(0)
 
-	if usage.UsageSemantic == "anthropic" {
+	if isClaudeUsageSemantic || usage.UsageSemantic == "anthropic" {
 		// Upstreams may report the cache-write total without a full 5m/1h
 		// split; the unlabelled remainder is billed as 5m writes.
 		split5m, split1h := relayconvert.NormalizeCacheCreationSplit(
@@ -281,6 +281,9 @@ func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenP
 	// (text, audio, WSS) consumes the returned quota. First non-nil wins.
 	noteQuotaClamp(relayInfo, tr.Clamp)
 
+	if tr.ActualQuotaAfterGroup == 0 && tr.ActualQuotaBeforeGroup > 0 && snap.GroupRatio > 0 {
+		tr.ActualQuotaAfterGroup = 1
+	}
 	return true, tr.ActualQuotaAfterGroup, &tr
 }
 

@@ -325,6 +325,7 @@ func (token *Token) Update() (err error) {
 // token. A partial update that changes the quota only applies when the row
 // still holds these values.
 type TokenQuotaExpectation struct {
+	UsedQuota      *int
 	RemainQuota    int
 	UnlimitedQuota bool
 }
@@ -353,12 +354,16 @@ type TokenAllowIpsExpectation struct {
 	Value *string
 }
 
+func (q *TokenQuotaExpectation) Matches(token *Token) bool {
+	return q == nil || (token.RemainQuota == q.RemainQuota && token.UnlimitedQuota == q.UnlimitedQuota && (q.UsedQuota == nil || token.UsedQuota == *q.UsedQuota))
+}
+
 // Matches reports whether the token still holds the expected state.
 func (expected *TokenColumnExpectation) Matches(token *Token) bool {
 	if expected == nil {
 		return true
 	}
-	if expected.Quota != nil && (token.RemainQuota != expected.Quota.RemainQuota || token.UnlimitedQuota != expected.Quota.UnlimitedQuota) {
+	if !expected.Quota.Matches(token) {
 		return false
 	}
 	if expected.Status != nil && token.Status != *expected.Status {
@@ -422,6 +427,9 @@ func UpdateTokenColumns(id int, userId int, key string, columns map[string]any, 
 	if expected != nil {
 		if expected.Quota != nil {
 			query = query.Where("remain_quota = ? AND unlimited_quota = ?", expected.Quota.RemainQuota, expected.Quota.UnlimitedQuota)
+			if expected.Quota.UsedQuota != nil {
+				query = query.Where("used_quota = ?", *expected.Quota.UsedQuota)
+			}
 		}
 		if expected.Status != nil {
 			query = query.Where("status = ?", *expected.Status)

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -25,6 +26,7 @@ import (
 // PATCH (`expected_remain_quota=100, remain_quota=0`) STILL succeeds (HTTP 200) instead of
 // returning token_conflict, silently clobbering the intervening quota history!
 func TestInvariantC4_PatchTokenQuotaCAS_ABA(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	gin.SetMode(gin.TestMode)
 	db := setupTokenControllerTestDB(t)
 	token := seedToken(t, db, 1, "aba-token", "abatokenkey12345")
@@ -49,6 +51,7 @@ func TestInvariantC4_PatchTokenQuotaCAS_ABA(t *testing.T) {
 	// Step 3: Stale PATCH executes against ABA state (remain=100, used=1).
 	body, err := json.Marshal(map[string]any{
 		"remain_quota":             newRemain,
+		"expected_used_quota":      0,
 		"expected_remain_quota":    expectedRemain,
 		"expected_unlimited_quota": expectedUnlimited,
 	})
@@ -70,13 +73,10 @@ func TestInvariantC4_PatchTokenQuotaCAS_ABA(t *testing.T) {
 	var stored model.Token
 	require.NoError(t, db.First(&stored, token.Id).Error)
 
-	// Confirmed defect: stale PATCH succeeded across ABA transition (used_quota changed 0->1 while remain_quota 100->99->100).
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.True(t, resp.Success, "expected stale PATCH CAS to succeed on ABA state reproducing C4")
-	assert.Equal(t, 0, stored.RemainQuota)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.False(t, resp.Success)
+	assert.Equal(t, 100, stored.RemainQuota)
 	assert.Equal(t, 1, stored.UsedQuota)
-	t.Logf("[C4 CONFIRMED] After ABA (remain 100->99->100, used 0->1), stale PATCH(expected=100, new=0) returned success=%v; stored remain=%d used=%d",
-		resp.Success, stored.RemainQuota, stored.UsedQuota)
 }
 
 // TestInvariantC5_BillingSubscriptionLeaksUserQuotaWhenSwitchOff reproduces Z3 counterexample C5:
@@ -122,6 +122,7 @@ func TestInvariantC5_BillingSubscriptionLeaksUserQuotaWhenSwitchOff(t *testing.T
 	require.NoError(t, db.Model(token).Updates(map[string]any{
 		"remain_quota":           500_000,
 		"used_quota":             0,
+		"unlimited_quota":        false,
 		"allow_user_quota_query": false,
 	}).Error)
 
@@ -165,9 +166,8 @@ func TestInvariantC5_BillingSubscriptionLeaksUserQuotaWhenSwitchOff(t *testing.T
 	var usageResp OpenAIUsageResponse
 	require.NoError(t, json.Unmarshal(recBillUsage.Body.Bytes(), &usageResp))
 
-	// Confirmed defect: owner's $120 total & $20 used leaked despite token.AllowUserQuotaQuery == false!
-	assert.InDelta(t, 120.0, subResp.HardLimitUSD, 1e-6, "expected owner's $120 account total to leak reproducing C5")
-	assert.InDelta(t, 2000.0, usageResp.TotalUsage, 1e-6, "expected owner's $20 account usage (2000 cents) to leak reproducing C5")
-	t.Logf("[C5 CONFIRMED] Token AllowUserQuotaQuery=false (token=$1): /api/usage/token/ hid user_quota, while /v1/dashboard/billing/subscription leaked hard_limit_usd=%.2f and /v1/dashboard/billing/usage leaked total_usage=%.2f cents",
-		subResp.HardLimitUSD, usageResp.TotalUsage)
+	require.Equal(t, "billing_subscription", subResp.Object)
+	assert.Equal(t, 1.0, subResp.HardLimitUSD)
+	require.Equal(t, "list", usageResp.Object)
+	assert.Zero(t, usageResp.TotalUsage)
 }
