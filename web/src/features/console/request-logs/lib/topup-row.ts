@@ -75,8 +75,12 @@ function creditedText(value: unknown): string {
     return formatLogQuota(value)
   }
   if (typeof value !== 'string') return ''
-  const usd = Number(value.replaceAll(/[^0-9.]/g, ''))
-  if (!value.trim() || !Number.isFinite(usd)) return ''
+  // `"$"`, `"N/A"` and `"pending"` clean down to nothing; `Number('')` is 0 and
+  // would show a fake `$0.00`, so reject an empty or malformed number first.
+  const cleaned = value.replaceAll(/[^0-9.]/g, '')
+  if (!cleaned) return ''
+  const usd = Number(cleaned)
+  if (!Number.isFinite(usd)) return ''
   return `$${usd.toFixed(2)}`
 }
 

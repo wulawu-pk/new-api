@@ -99,6 +99,7 @@ export async function patchApiKey(
     unlimited_quota?: boolean
     expected_remain_quota?: number
     expected_unlimited_quota?: boolean
+    expected_used_quota?: number
     allow_user_quota_query?: boolean
   }
 ): Promise<ApiResponse<ApiKey> & { code?: string }> {

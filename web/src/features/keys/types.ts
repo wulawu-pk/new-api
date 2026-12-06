@@ -99,6 +99,8 @@ export interface ApiKeyFormData {
   /** peroai: quota the editor saw; on update an unchanged quota is left alone. */
   expected_remain_quota?: number
   expected_unlimited_quota?: boolean
+  /** peroai: quota the key had already spent when the editor opened. */
+  expected_used_quota?: number
   /** peroai: one id per create click; repeats return the first key. */
   client_request_id?: string
   /**

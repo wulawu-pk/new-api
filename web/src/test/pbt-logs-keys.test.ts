@@ -370,6 +370,7 @@ describe('PBT: create-key.ts, create-key-flow.ts, api-address.ts', () => {
             'unlimited_quota',
             'expected_remain_quota',
             'expected_unlimited_quota',
+            'expected_used_quota',
             'expired_time',
             'allow_user_quota_query',
           ]) {
@@ -387,6 +388,7 @@ describe('PBT: create-key.ts, create-key-flow.ts, api-address.ts', () => {
         if (quotaPatch === null) return
         expect(quotaPatch.expected_remain_quota).toBe(key.remain_quota)
         expect(quotaPatch.expected_unlimited_quota).toBe(key.unlimited_quota)
+        expect(quotaPatch.expected_used_quota).toBe(key.used_quota)
       },
       { runs: RUNS, label: 'create-key-patch-preserves-advanced' }
     )
@@ -419,25 +421,24 @@ describe('PBT: create-key.ts, create-key-flow.ts, api-address.ts', () => {
     )
   })
 
-  // Real bug caught by PBT: autoKeyName() runs `.replaceAll(/^-+|-+$/g, '')`
-  // BEFORE `.slice(0, 40)`, so inputs whose 40th normalized char is '-' return
-  // a slug with a dangling trailing hyphen (e.g. "...wt8mvjt-").
-  it.fails(
-    'KNOWN BUG (autoKeyName): trims trailing hyphen after slicing to 40 chars',
-    () => {
-      forAll(
-        arb.record({
-          client: arb.option(arb.string({ minLength: 0, maxLength: 50 })),
-          group: arb.string({ minLength: 0, maxLength: 50 }),
-        }),
-        ({ client, group }) => {
-          const name = autoKeyName(client, group)
-          expect(name).not.toMatch(/-$/)
-        },
-        { runs: RUNS, label: 'auto-key-name-no-trailing-hyphen' }
-      )
-    }
-  )
+  it('autoKeyName trims the trailing hyphen left by slicing to 40 chars and is idempotent', () => {
+    forAll(
+      arb.record({
+        client: arb.option(arb.string({ minLength: 0, maxLength: 50 })),
+        group: arb.string({ minLength: 0, maxLength: 50 }),
+      }),
+      ({ client, group }) => {
+        const name = autoKeyName(client, group)
+        expect(name).not.toMatch(/-$/)
+        expect(name).not.toMatch(/^-/)
+        expect(name.length).toBeGreaterThan(0)
+        expect(name.length).toBeLessThanOrEqual(40)
+        // Re-normalising the produced slug yields the same slug.
+        expect(autoKeyName(name, group)).toBe(name)
+      },
+      { runs: RUNS, label: 'auto-key-name-no-trailing-hyphen' }
+    )
+  })
 
   it('ensureGroupKey deduplicates strictly by target group + enabled status (status === 1)', async () => {
     const groups = ['gpt-pro', 'claude-kiro', 'gemini-ultra', 'image-all'] as const
@@ -849,41 +850,35 @@ describe('PBT: log-row.ts, billing-kind.ts, topup-row.ts', () => {
     )
   })
 
-  // Real bug caught by PBT: creditedText() strips non-[0-9.] chars and runs
-  // `Number('') === 0`, so non-empty strings without any digit (e.g. "N/A", "$")
-  // falsely render as "$0.00" instead of "".
-  it.fails(
-    'KNOWN BUG (topup-row creditedText): non-numeric quota strings should produce empty string, not $0.00',
-    () => {
-      forAll(
-        arb.string({
-          minLength: 1,
-          maxLength: 16,
-          charset: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$-_/: ',
-        }),
-        (nonNumericQuota) => {
-          if (!nonNumericQuota.trim()) return
-          const other = {
-            content_parts: [
-              {
-                key: 'Topped up {{quota}} with a redemption code, code ID {{id}}',
-                params: { quota: nonNumericQuota, id: 1 },
-              },
-            ],
-          }
-          const row = toConsoleTopupRow(
-            makeUsageLog({
-              type: LOG_TYPE_ENUM.TOPUP,
-              other: JSON.stringify(other),
-            }),
-            identityT
-          )
-          expect(row.credited).toBe('')
-        },
-        { runs: RUNS, label: 'topup-row-non-numeric-quota' }
-      )
-    }
-  )
+  it('topup-row creditedText renders non-numeric quota strings as empty, never $0.00', () => {
+    forAll(
+      arb.string({
+        minLength: 1,
+        maxLength: 16,
+        charset: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$-_/: ',
+      }),
+      (nonNumericQuota) => {
+        if (!nonNumericQuota.trim()) return
+        const other = {
+          content_parts: [
+            {
+              key: 'Topped up {{quota}} with a redemption code, code ID {{id}}',
+              params: { quota: nonNumericQuota, id: 1 },
+            },
+          ],
+        }
+        const row = toConsoleTopupRow(
+          makeUsageLog({
+            type: LOG_TYPE_ENUM.TOPUP,
+            other: JSON.stringify(other),
+          }),
+          identityT
+        )
+        expect(row.credited).toBe('')
+      },
+      { runs: RUNS, label: 'topup-row-non-numeric-quota' }
+    )
+  })
 
   it('compactTokens formats any finite/non-finite token count without NaN or negative text', () => {
     forAll(
