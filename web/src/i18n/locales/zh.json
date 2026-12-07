@@ -5507,6 +5507,8 @@
     "Only accepts requests sent by Claude Code; other clients get 502.": "只接受 Claude Code 发出的请求，其它客户端会返回 502。",
     "Gemini Ultra": "Gemini Ultra",
     "Gemini Cache": "Gemini 高缓",
+    "Gemini Tavern": "Gemini 酒馆",
+    "For role-play; gemini-4-hydrogen only.": "角色扮演专用，只有 gemini-4-hydrogen。",
     "High cache hit rate; Antigravity reverse proxy.": "高缓存，反代 Antigravity。",
     "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.": "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 系列，按 token 计费。",
     "Grok Ultra": "Grok Ultra",

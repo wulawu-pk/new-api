@@ -64,6 +64,10 @@ export const GROUP_META: Record<string, GroupMeta> = {
     nameKey: 'Gemini Cache',
     noteKey: 'High cache hit rate; Antigravity reverse proxy.',
   },
+  'gemini-tavern': {
+    nameKey: 'Gemini Tavern',
+    noteKey: 'For role-play; gemini-4-hydrogen only.',
+  },
   'grok-ultra': {
     nameKey: 'Grok Ultra',
     noteKey: 'Context over 200K is billed at the long-context price.',

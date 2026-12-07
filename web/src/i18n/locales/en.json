@@ -5507,6 +5507,8 @@
     "Only accepts requests sent by Claude Code; other clients get 502.": "Only accepts requests sent by Claude Code; other clients get 502.",
     "Gemini Ultra": "Gemini Ultra",
     "Gemini Cache": "Gemini Cache",
+    "Gemini Tavern": "Gemini Tavern",
+    "For role-play; gemini-4-hydrogen only.": "For role-play; gemini-4-hydrogen only.",
     "High cache hit rate; Antigravity reverse proxy.": "High cache hit rate; Antigravity reverse proxy.",
     "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.": "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.",
     "Grok Ultra": "Grok Ultra",
