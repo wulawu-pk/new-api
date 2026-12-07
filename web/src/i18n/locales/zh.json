@@ -5510,7 +5510,7 @@
     "Gemini Tavern": "Gemini 酒馆",
     "For role-play; gemini-4-hydrogen only.": "角色扮演专用，只有 gemini-4-hydrogen。",
     "High cache hit rate; Antigravity reverse proxy.": "高缓存，反代 Antigravity。",
-    "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.": "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 系列，按 token 计费。",
+    "Stable line. Gemini 3.6–3.8 Flash / Gemini 4 series, billed per token.": "稳定线路。Gemini 3.6–3.8 Flash / Gemini 4 系列，按 token 计费。",
     "Grok Ultra": "Grok Ultra",
     "Context over 200K is billed at the long-context price.": "超过 200K 上下文按长上下文价计费。",
     "Weekdays 9–12 and 14–18 Beijing time cost ×2; off-peak prices are shown. Chat API only.": "工作日北京时间 9–12、14–18 点价格 ×2，这里显示平时价。只支持 Chat 接口。",
