@@ -48,7 +48,7 @@ export const GROUP_META: Record<string, GroupMeta> = {
   'claude-kiro': {
     nameKey: 'Claude kiro',
     noteKey:
-      'Billed per credit, not per token; credits are not proportional to tokens. Works with any client.',
+      'Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.',
   },
   'claude-ccmax': {
     nameKey: 'Claude ccmax',

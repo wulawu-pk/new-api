@@ -5502,7 +5502,7 @@
     "GPT Main": "GPT Main",
     "Low price; every request carries about 20K extra tokens of system prompt.": "Low price; every request carries about 20K extra tokens of system prompt.",
     "Claude kiro": "Claude kiro",
-    "Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "Billed per credit, not per token; credits are not proportional to tokens. Works with any client.",
+    "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.",
     "Claude ccmax": "Claude ccmax",
     "Only accepts requests sent by Claude Code; other clients get 502.": "Only accepts requests sent by Claude Code; other clients get 502.",
     "Gemini Ultra": "Gemini Ultra",
