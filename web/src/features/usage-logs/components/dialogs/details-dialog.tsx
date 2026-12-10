@@ -90,7 +90,10 @@ import {
   renderLogContent,
 } from '../../lib/format'
 import { buildQuotaAuditOperation } from '../../lib/quota-audit-operation'
-import { getResponseModelObservation } from '../../lib/response-model'
+import {
+  getResponseModelObservation,
+  getUpstreamModelName,
+} from '../../lib/response-model'
 import { getLogBillingExprB64, getLogRequestRules } from '../../lib/tier-prices'
 import {
   getLogTypeConfig,
@@ -569,6 +572,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const other = parseLogOther(props.log.other)
   const responseModel = getResponseModelObservation(other)
+  const upstreamModelName = getUpstreamModelName(other, props.isAdmin)
   const typeConfig = getLogTypeConfig(props.log.type)
 
   const isViolation = isViolationFeeLog(other)
@@ -1236,23 +1240,21 @@ export function DetailsDialog(props: DetailsDialogProps) {
             <ResponseModelDetails observation={responseModel} />
           </DetailSection>
         )}
-        {/* Model mapping for logs without response observations */}
-        {!responseModel &&
-          other?.is_model_mapped &&
-          other?.upstream_model_name && (
-            <DetailSection label={t('Model Mapping')}>
-              <DetailRow
-                label={t('Request Model')}
-                value={props.log.model_name}
-                mono
-              />
-              <DetailRow
-                label={t('Actual Model')}
-                value={other.upstream_model_name}
-                mono
-              />
-            </DetailSection>
-          )}
+        {/* Model mapping for logs without response observations (admin only) */}
+        {!responseModel && upstreamModelName && (
+          <DetailSection label={t('Model Mapping')}>
+            <DetailRow
+              label={t('Request Model')}
+              value={props.log.model_name}
+              mono
+            />
+            <DetailRow
+              label={t('Actual Model')}
+              value={upstreamModelName}
+              mono
+            />
+          </DetailSection>
+        )}
 
         {/* Token breakdown (for consume/error types with token data) */}
         {isDisplayableType(props.log.type) && other && (

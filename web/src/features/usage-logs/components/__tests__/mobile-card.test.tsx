@@ -24,7 +24,10 @@ import {
 } from '@tanstack/react-table'
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
@@ -83,7 +86,18 @@ function Fixture(props: {
   )
 }
 
+afterEach(() => {
+  useAuthStore.getState().auth.setUser(null)
+})
+
 function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
+  // The mobile card reads the viewer's role from the auth store (the same
+  // isAdminView the columns use), so log the fixture viewer in to match.
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'viewer',
+    role: (props.admin ?? true) ? ROLE.ADMIN : ROLE.USER,
+  } as never)
   return render(
     <QueryClientProvider
       client={
@@ -331,6 +345,27 @@ it('shows mapped model names in full when inspecting a mobile model badge', asyn
       'provider-production-mapped-model-with-a-long-name'
     )
   ).toBeVisible()
+})
+
+it('hides mapped upstream model names from non-admin viewers', () => {
+  renderLogs({
+    admin: false,
+    logs: [
+      {
+        ...log,
+        other: JSON.stringify({
+          is_model_mapped: true,
+          upstream_model_name: 'provider-internal-line-3',
+        }),
+      },
+    ],
+  })
+  // Nothing to inspect: the badge stays a plain copy target, no mapping view.
+  expect(screen.queryByText('provider-internal-line-3')).not.toBeInTheDocument()
+  expect(screen.queryByText('Actual Model')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: `Model: ${longName}` })
+  ).not.toHaveAttribute('aria-haspopup', 'dialog')
 })
 
 it('shows loading placeholders without displaying stale log fields', () => {

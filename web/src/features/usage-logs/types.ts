@@ -179,6 +179,10 @@ export interface LogOtherData {
     // never receive it. Whether the names disagree is derived in the UI via
     // isResponseModelMismatch so old rows follow the current comparison rule.
     response_model?: ResponseModelObservation
+    // Channel model_mapping target. Internal routing detail, admin only;
+    // older rows carried it at the top level (see getUpstreamModelName).
+    is_model_mapped?: boolean
+    upstream_model_name?: string
     // Billing expression and request-rule traces (admin only since the
     // peroai fork moved them out of the customer view).
     expr_b64?: string

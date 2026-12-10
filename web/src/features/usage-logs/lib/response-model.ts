@@ -36,6 +36,27 @@ export function getResponseModelObservation(
   return other.admin_info?.response_model
 }
 
+/**
+ * The upstream model a channel's model_mapping sent the request to, for
+ * administrators only. The name is an internal routing detail (it can spell
+ * out the upstream's own line names), so ordinary viewers get undefined even
+ * if an older row still carries it at the top level of `other`.
+ */
+export function getUpstreamModelName(
+  other: LogOtherData | null | undefined,
+  isAdmin: boolean
+): string | undefined {
+  if (!isAdmin || !other) return undefined
+  const admin = other.admin_info
+  if (admin?.is_model_mapped && admin.upstream_model_name) {
+    return admin.upstream_model_name
+  }
+  if (other.is_model_mapped && other.upstream_model_name) {
+    return other.upstream_model_name
+  }
+  return undefined
+}
+
 /** Separators providers are inconsistent about; folding them makes
  * "claude-sonnet-5-5" and "claude-sonnet-5.5" the same model. Slashes are left
  * alone: they carry the provider namespace. */
