@@ -312,6 +312,46 @@ func NormalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+// CanonicalEmail maps every spelling that reaches the same mailbox to one key.
+// It is used only for duplicate checks; the stored address stays as typed.
+// Gmail ignores dots and anything after "+" in the local part, and
+// googlemail.com is the same service, so a.b+1@gmail.com and ab@googlemail.com
+// are one inbox. Other providers keep their exact (lowercased) address.
+func CanonicalEmail(email string) string {
+	email = NormalizeEmail(email)
+	at := strings.LastIndexByte(email, '@')
+	if at <= 0 {
+		return email
+	}
+	local, domain := email[:at], email[at+1:]
+	if domain != "gmail.com" && domain != "googlemail.com" {
+		return email
+	}
+	if plus := strings.IndexByte(local, '+'); plus >= 0 {
+		local = local[:plus]
+	}
+	local = strings.ReplaceAll(local, ".", "")
+	if local == "" {
+		return email
+	}
+	return local + "@gmail.com"
+}
+
+// likeSubsequence builds a LIKE pattern matching any string that contains the
+// characters of s in order ("ab" -> "a%b%"). It is a cheap superset filter for
+// Gmail aliases; callers confirm each candidate with CanonicalEmail.
+func likeSubsequence(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '%' || r == '_' || r == '!' {
+			b.WriteByte('!')
+		}
+		b.WriteRune(r)
+		b.WriteByte('%')
+	}
+	return b.String()
+}
+
 func emailQuery(tx *gorm.DB, email string) *gorm.DB {
 	if tx == nil {
 		tx = DB
@@ -319,27 +359,56 @@ func emailQuery(tx *gorm.DB, email string) *gorm.DB {
 	return tx.Unscoped().Model(&User{}).Where("LOWER(email) = ?", NormalizeEmail(email))
 }
 
-func CountUsersByEmail(email string) (int64, error) {
+// countEmailOwners counts accounts whose address is the same mailbox as email:
+// an exact (case-insensitive) match, or for Gmail any dot/plus alias of it.
+// excludeUserID > 0 leaves that account out.
+func countEmailOwners(tx *gorm.DB, email string, excludeUserID int) (int64, error) {
 	email = NormalizeEmail(email)
 	if email == "" {
 		return 0, nil
 	}
-	var count int64
-	err := emailQuery(DB, email).Count(&count).Error
-	return count, err
-}
-
-func IsEmailAvailable(email string, excludeUserID int) (bool, error) {
-	email = NormalizeEmail(email)
-	if email == "" {
-		return true, nil
+	if tx == nil {
+		tx = DB
 	}
-	query := emailQuery(DB, email)
+	exact := emailQuery(tx, email)
+	if excludeUserID > 0 {
+		exact = exact.Where("id <> ?", excludeUserID)
+	}
+	var count int64
+	if err := exact.Count(&count).Error; err != nil || count > 0 {
+		return count, err
+	}
+	canonical := CanonicalEmail(email)
+	local, isGmail := strings.CutSuffix(canonical, "@gmail.com")
+	if !isGmail {
+		return 0, nil
+	}
+	pattern := likeSubsequence(local)
+	query := tx.Unscoped().Model(&User{}).
+		Where("(LOWER(email) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!')",
+			pattern+"@gmail.com", pattern+"@googlemail.com")
 	if excludeUserID > 0 {
 		query = query.Where("id <> ?", excludeUserID)
 	}
-	var count int64
-	if err := query.Count(&count).Error; err != nil {
+	var candidates []string
+	if err := query.Pluck("email", &candidates).Error; err != nil {
+		return 0, err
+	}
+	for _, candidate := range candidates {
+		if CanonicalEmail(candidate) == canonical {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func CountUsersByEmail(email string) (int64, error) {
+	return countEmailOwners(DB, email, 0)
+}
+
+func IsEmailAvailable(email string, excludeUserID int) (bool, error) {
+	count, err := countEmailOwners(DB, email, excludeUserID)
+	if err != nil {
 		return false, err
 	}
 	return count == 0, nil
@@ -382,7 +451,9 @@ func lockNormalizedEmail(tx *gorm.DB, email string) error {
 	}
 	switch {
 	case common.UsingMainDatabase(common.DatabaseTypePostgreSQL):
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", email).Error; err != nil {
+		// Lock the mailbox rather than the spelling so concurrent Gmail aliases
+		// of one inbox serialize.
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", CanonicalEmail(email)).Error; err != nil {
 			return err
 		}
 	case common.UsingMainDatabase(common.DatabaseTypeMySQL):
@@ -658,12 +729,8 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 	if email == "" {
 		return nil
 	}
-	query := emailQuery(tx, email)
-	if excludeUserID > 0 {
-		query = query.Where("id <> ?", excludeUserID)
-	}
-	var count int64
-	if err := query.Count(&count).Error; err != nil {
+	count, err := countEmailOwners(tx, email, excludeUserID)
+	if err != nil {
 		return err
 	}
 	if count > 0 {

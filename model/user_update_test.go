@@ -623,3 +623,71 @@ func TestValidateAuthSessionWithTxChecksAccessTokenIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestCanonicalEmailFoldsGmailAliases(t *testing.T) {
+	cases := map[string]string{
+		"15175968323ts+323f@gmail.com":      "15175968323ts@gmail.com",
+		" 1517.5968.323TS@Gmail.com ":       "15175968323ts@gmail.com",
+		"1517.5968323ts+x+y@googlemail.com": "15175968323ts@gmail.com",
+		"a.b+c@example.com":                 "a.b+c@example.com",
+		"plain@qq.com":                      "plain@qq.com",
+		"+only@gmail.com":                   "+only@gmail.com",
+		"no-at-sign":                        "no-at-sign",
+		"":                                  "",
+	}
+	for in, want := range cases {
+		assert.Equal(t, want, CanonicalEmail(in), in)
+	}
+}
+
+func TestEnsureEmailAvailableRejectsGmailAliases(t *testing.T) {
+	setupUserUpdateTestState(t)
+
+	existing := User{
+		Username: "farm-first",
+		Password: "old-password",
+		Email:    "15175968323ts+323f@gmail.com",
+		Status:   common.UserStatusEnabled,
+	}
+	require.NoError(t, DB.Create(&existing).Error)
+
+	for _, alias := range []string{
+		"15175968323ts+4h1zq@gmail.com",
+		"15175968323ts@gmail.com",
+		"1517.5968323ts@gmail.com",
+		"15175968323TS+X@GoogleMail.com",
+	} {
+		require.ErrorIs(t, EnsureEmailAvailable(alias, 0), ErrEmailAlreadyTaken, alias)
+		assert.True(t, IsEmailAlreadyTaken(alias), alias)
+	}
+
+	// The owner may keep or re-bind their own address.
+	require.NoError(t, EnsureEmailAvailable("15175968323ts+other@gmail.com", existing.Id))
+	// Different Gmail inboxes and non-Gmail plus addresses stay independent.
+	require.NoError(t, EnsureEmailAvailable("15175968323tt@gmail.com", 0))
+	require.NoError(t, EnsureEmailAvailable("15175968323ts+323f@example.com", 0))
+}
+
+func TestInsertRejectsGmailAlias(t *testing.T) {
+	setupUserUpdateTestState(t)
+
+	require.NoError(t, DB.Create(&User{
+		Username: "farm-first",
+		Password: "old-password",
+		Email:    "farmer@gmail.com",
+		Status:   common.UserStatusEnabled,
+	}).Error)
+
+	user := &User{
+		Username: "farm-second",
+		Password: "new-password",
+		Email:    "far.mer+2@gmail.com",
+		Role:     common.RoleCommonUser,
+		Status:   common.UserStatusEnabled,
+	}
+	require.ErrorIs(t, user.Insert(0), ErrEmailAlreadyTaken)
+
+	var count int64
+	require.NoError(t, DB.Model(&User{}).Where("username = ?", "farm-second").Count(&count).Error)
+	assert.Zero(t, count)
+}
