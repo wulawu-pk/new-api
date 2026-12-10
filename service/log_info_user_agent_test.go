@@ -81,3 +81,58 @@ func TestAppendRelayLogAdminInfoKeepsTheUserAgentAdminOnly(t *testing.T) {
 	assert.NotContains(t, other.Snapshot(), "user_agent", "top-level keys are public")
 	assert.Equal(t, "codex_cli_rs/0.160", adminInfoOf(t, other)["user_agent"])
 }
+
+func clientContext(userAgent, country string) *gin.Context {
+	c := userAgentContext(userAgent)
+	c.Request.RemoteAddr = "203.0.113.9:51000"
+	if country != "" {
+		c.Request.Header.Set("Cf-Ipcountry", country)
+	}
+	return c
+}
+
+// Abuse investigations need the caller's address and origin on every request
+// log, whether or not the customer turned on IP logging for themselves.
+func TestAppendRelayLogAdminInfoRecordsClientIPAndCountry(t *testing.T) {
+	other := model.NewLogOther()
+
+	AppendRelayLogAdminInfo(clientContext("OpenAI/Python 3.66.0", "CN"), nil, other)
+
+	info := adminInfoOf(t, other)
+	assert.Equal(t, "203.0.113.9", info["client_ip"])
+	assert.Equal(t, "CN", info["client_country"])
+	_, flagged := info["no_user_agent"]
+	assert.False(t, flagged, "a request with a User-Agent is not flagged")
+	snapshot := other.Snapshot()
+	assert.NotContains(t, snapshot, "client_ip", "top-level keys are public")
+	assert.NotContains(t, snapshot, "client_country")
+}
+
+// A script that strips the User-Agent header leaves an explicit marker instead
+// of an empty cell, so admins can filter for it.
+func TestAppendRelayLogAdminInfoFlagsMissingUserAgent(t *testing.T) {
+	for _, ua := range []string{"", "   "} {
+		other := model.NewLogOther()
+		AppendRelayLogAdminInfo(clientContext(ua, ""), nil, other)
+		info := adminInfoOf(t, other)
+		assert.Equal(t, true, info["no_user_agent"], "ua=%q", ua)
+		_, hasUA := info["user_agent"]
+		assert.False(t, hasUA)
+		_, hasCountry := info["client_country"]
+		assert.False(t, hasCountry, "no Cloudflare header, no country")
+	}
+}
+
+// Cloudflare's placeholder countries and junk values are not recorded.
+func TestAppendRelayLogAdminInfoIgnoresBogusCountry(t *testing.T) {
+	for _, country := range []string{"XX", "T1", "cn<script>", "CHN"} {
+		other := model.NewLogOther()
+		AppendRelayLogAdminInfo(clientContext("x", country), nil, other)
+		got, has := adminInfoOf(t, other)["client_country"]
+		if country == "T1" {
+			assert.Equal(t, "T1", got, "Tor exit is useful and kept")
+			continue
+		}
+		assert.False(t, has, "country=%q got %v", country, got)
+	}
+}

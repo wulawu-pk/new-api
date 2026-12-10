@@ -78,16 +78,49 @@ func appendUserAgent(ctx *gin.Context, other *model.LogOther) {
 		return
 	}
 	userAgent := strings.TrimSpace(ctx.Request.UserAgent())
-	if userAgent == "" {
-		return
-	}
 	if len(userAgent) > loggedUserAgentMaxBytes {
 		userAgent = strings.TrimSpace(strings.ToValidUTF8(userAgent[:loggedUserAgentMaxBytes], ""))
 	}
 	if userAgent == "" {
+		// Official SDKs and CLIs always send one; scripts that strip it are
+		// worth spotting, so leave an explicit marker instead of nothing.
+		other.SetAdmin("no_user_agent", true)
 		return
 	}
 	other.SetAdmin("user_agent", userAgent)
+}
+
+// appendClientOrigin records where the request came from in the admin-only
+// scope: the client IP (independent of the customer's own "record IP" setting,
+// which only controls the public ip column) and the Cloudflare country code.
+func appendClientOrigin(ctx *gin.Context, other *model.LogOther) {
+	if other == nil || ctx == nil || ctx.Request == nil {
+		return
+	}
+	if ip := ctx.ClientIP(); ip != "" {
+		other.SetAdmin("client_ip", ip)
+	}
+	if country := cloudflareCountry(ctx.Request.Header.Get("Cf-Ipcountry")); country != "" {
+		other.SetAdmin("client_country", country)
+	}
+}
+
+// cloudflareCountry accepts an ISO 3166-1 alpha-2 code or Cloudflare's T1 (Tor)
+// marker; XX (unknown) and anything malformed are dropped.
+func cloudflareCountry(raw string) string {
+	code := strings.ToUpper(strings.TrimSpace(raw))
+	if len(code) != 2 || code == "XX" {
+		return ""
+	}
+	if code == "T1" {
+		return code
+	}
+	for _, r := range code {
+		if r < 'A' || r > 'Z' {
+			return ""
+		}
+	}
+	return code
 }
 
 // AppendRelayLogAdminInfo records relay routing and conversion diagnostics in
@@ -98,6 +131,7 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 	}
 	other.SetAdmin("use_channel", ctx.GetStringSlice("use_channel"))
 	appendUserAgent(ctx, other)
+	appendClientOrigin(ctx, other)
 	if relayInfo != nil {
 		if billingModel := relayInfo.GetBillingModelName(); billingModel != "" && billingModel != relayInfo.OriginModelName {
 			other.SetAdmin("billing_model", billingModel)
