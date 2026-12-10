@@ -725,6 +725,9 @@ func PublicTaskDto(task *model.Task, viewerIsAdmin bool) *dto.TaskDto {
 	if viewerIsAdmin {
 		return item
 	}
+	properties := task.Properties
+	properties.UpstreamModelName = ""
+	item.Properties = properties
 	item.ChannelId = 0
 	item.Data = nil
 	item.Platform = PublicTaskPlatform(task)

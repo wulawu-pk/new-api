@@ -129,6 +129,24 @@ func TestVideoFetchOpenAIFormatUsesPublicError(t *testing.T) {
 	}, fields["error"])
 }
 
+func TestPublicTaskDtoModelNames(t *testing.T) {
+	task := &model.Task{Properties: model.Properties{
+		OriginModelName: "public-model", UpstreamModelName: "private-model", Input: "prompt",
+	}}
+	original := task.Properties
+	customer := PublicTaskDto(task, false)
+	customerJSON, err := common.Marshal(customer.Properties)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"input":"prompt","origin_model_name":"public-model"}`, string(customerJSON))
+	assert.Equal(t, original, task.Properties)
+
+	admin := PublicTaskDto(task, true)
+	adminJSON, err := common.Marshal(admin.Properties)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"input":"prompt","origin_model_name":"public-model","upstream_model_name":"private-model"}`, string(adminJSON))
+	assert.Equal(t, original, task.Properties)
+}
+
 func TestPublicTaskDtoAdminKeepsRawFields(t *testing.T) {
 	task := &model.Task{
 		TaskID: "task_admin", Platform: "leaky-video-upstream", ChannelId: 61, Status: model.TaskStatusFailure,

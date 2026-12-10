@@ -9,6 +9,50 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMappedModelLogVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		other string
+		fast  bool
+	}{
+		{
+			name:  "fast",
+			other: `{"upstream_model_name":"private-model","is_model_mapped":true,"admin_info":{"upstream_model_name":"private-model","is_model_mapped":true}}`,
+			fast:  true,
+		},
+		{
+			name:  "slow escaped key",
+			other: `{"\u0075pstream_model_name":"private-model","is_model_mapped":true,"admin_info":{"upstream_model_name":"private-model","is_model_mapped":true}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, viewer := range []struct {
+				name       string
+				visibility logOtherVisibility
+			}{
+				{"user", logOtherVisibilityUser},
+				{"admin", logOtherVisibilityAdmin},
+				{"root", logOtherVisibilityRoot},
+			} {
+				t.Run(viewer.name, func(t *testing.T) {
+					_, fast := formatLogOtherJSONFast(tc.other, viewer.visibility)
+					require.Equal(t, tc.fast, fast, "exercise the intended projection path")
+					projected := formatLogOtherJSON(tc.other, viewer.visibility)
+					var fields map[string]any
+					require.NoError(t, common.UnmarshalJsonStr(projected, &fields))
+					if viewer.visibility == logOtherVisibilityUser {
+						assert.Empty(t, fields)
+					} else {
+						assert.Equal(t, "private-model", fields["upstream_model_name"])
+						assert.Equal(t, true, fields["is_model_mapped"])
+						assert.Equal(t, map[string]any{"upstream_model_name": "private-model", "is_model_mapped": true}, fields["admin_info"])
+					}
+				})
+			}
+		})
+	}
+}
+
 // TestFormatUserLogsStripsQuotaSaturation verifies the admin-only quota
 // saturation marker (nested under other.admin_info) is removed for non-admin
 // log views, since formatUserLogs strips the whole admin_info object.

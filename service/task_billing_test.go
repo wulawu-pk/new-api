@@ -168,6 +168,69 @@ func makeTask(userId, channelId, quota, tokenId int, billingSource string, subsc
 	}
 }
 
+func TestMappedModelLogWritersUseAdminScope(t *testing.T) {
+	t.Run("text", func(t *testing.T) {
+		for _, mapped := range []bool{false, true} {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			info := &relaycommon.RelayInfo{
+				OriginModelName: "public-model",
+				ChannelMeta:     &relaycommon.ChannelMeta{IsModelMapped: mapped, UpstreamModelName: "private-model"},
+			}
+			other := GenerateTextOtherInfo(ctx, info, 1, 1, 1, 0, 1, 0, 1).Snapshot()
+			assert.NotContains(t, other, "upstream_model_name")
+			assert.NotContains(t, other, "is_model_mapped")
+			admin, ok := other["admin_info"].(map[string]any)
+			require.True(t, ok)
+			if mapped {
+				assert.Equal(t, "private-model", admin["upstream_model_name"])
+				assert.Equal(t, true, admin["is_model_mapped"])
+			} else {
+				assert.NotContains(t, admin, "upstream_model_name")
+				assert.NotContains(t, admin, "is_model_mapped")
+			}
+		}
+	})
+	t.Run("task submission", func(t *testing.T) {
+		truncate(t)
+		seedUser(t, 49, 10_000)
+		seedChannel(t, 49)
+		info := &relaycommon.RelayInfo{
+			UserId:          49,
+			OriginModelName: "public-model",
+			ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 49, IsModelMapped: true, UpstreamModelName: "private-model"},
+			TaskRelayInfo:   &relaycommon.TaskRelayInfo{Action: "GENERATE"},
+			PriceData:       types.PriceData{ModelPrice: 0.02, Quota: 100},
+		}
+		log := callLogTaskConsumption(t, info, makeTask(49, 49, 100, 0, BillingSourceWallet, 0))
+		var other map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+		assert.NotContains(t, other, "upstream_model_name")
+		assert.NotContains(t, other, "is_model_mapped")
+		admin, ok := other["admin_info"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "private-model", admin["upstream_model_name"])
+		assert.Equal(t, true, admin["is_model_mapped"])
+		assert.Equal(t, "public-model", log.ModelName)
+	})
+	t.Run("task settlement and refund", func(t *testing.T) {
+		for _, upstream := range []string{"", "public-model", "private-model"} {
+			task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+			task.Properties = model.Properties{OriginModelName: "public-model", UpstreamModelName: upstream}
+			other := taskBillingOther(task).Snapshot()
+			assert.NotContains(t, other, "upstream_model_name")
+			assert.NotContains(t, other, "is_model_mapped")
+			if upstream == "private-model" {
+				admin, ok := other["admin_info"].(map[string]any)
+				require.True(t, ok)
+				assert.Equal(t, upstream, admin["upstream_model_name"])
+				assert.Equal(t, true, admin["is_model_mapped"])
+			} else {
+				assert.NotContains(t, other, "admin_info")
+			}
+		}
+	})
+}
+
 func TestPriceDataOtherRatiosFilterAndSnapshot(t *testing.T) {
 	priceData := types.PriceData{}
 

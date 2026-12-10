@@ -28,6 +28,8 @@ var legacySensitiveLogOtherKeys = []string{
 	"violation_fee_marker",
 	"upstream_error_type",
 	"upstream_error_code",
+	"upstream_model_name",
+	"is_model_mapped",
 }
 
 // legacyPricingLogOtherKeys were written at the top level before they moved
@@ -481,6 +483,7 @@ func isUserDroppedLogOtherKey(key string) bool {
 	case logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey,
 		"channel_id", "channel_name", "channel_type", "reject_reason",
 		"violation_fee_marker", "upstream_error_type", "upstream_error_code",
+		"upstream_model_name", "is_model_mapped",
 		"expr_b64", "request_rules", "response_model":
 		return true
 	default:
