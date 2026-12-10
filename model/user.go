@@ -81,6 +81,7 @@ type User struct {
 	Username             string                     `json:"username" gorm:"unique;index" validate:"max=20"`
 	Password             string                     `json:"password" gorm:"not null;" validate:"min=8,max=128"`
 	HasPassword          bool                       `json:"-" gorm:"-:all"`
+	SignupIP             string                     `json:"-" gorm:"-:all"`                 // registration client IP, not stored; Insert hands it to DB triggers as peroai.signup_ip
 	OriginalPassword     string                     `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
 	DisplayName          string                     `json:"display_name" gorm:"index" validate:"max=20"`
 	Role                 int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
@@ -739,10 +740,22 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 	return nil
 }
 
+// exposeSignupIP publishes the registration address to triggers that run in
+// the same transaction. Only PostgreSQL has the reward triggers that read it.
+func exposeSignupIP(tx *gorm.DB, ip string) error {
+	if ip == "" || !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		return nil
+	}
+	return tx.Exec("SELECT set_config('peroai.signup_ip', ?, true)", ip).Error
+}
+
 func (user *User) Insert(inviterId int) error {
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
 			if err := user.prepareForInsert(tx); err != nil {
+				return err
+			}
+			if err := exposeSignupIP(tx, user.SignupIP); err != nil {
 				return err
 			}
 			user.Quota = common.QuotaForNewUser
@@ -807,6 +820,9 @@ func (user *User) FinishInsert(inviterId int) {
 func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 	return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
 		if err := user.prepareForInsert(tx); err != nil {
+			return err
+		}
+		if err := exposeSignupIP(tx, user.SignupIP); err != nil {
 			return err
 		}
 		user.Quota = common.QuotaForNewUser
