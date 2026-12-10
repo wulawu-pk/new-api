@@ -48,7 +48,7 @@ export const GROUP_META: Record<string, GroupMeta> = {
   'claude-kiro': {
     nameKey: 'Claude kiro',
     noteKey:
-      'Billed per credit, not per token; credits are not proportional to tokens. Works with any client.',
+      'Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.',
   },
   'claude-ccmax': {
     nameKey: 'Claude ccmax',
@@ -58,11 +58,15 @@ export const GROUP_META: Record<string, GroupMeta> = {
   'gemini-ultra': {
     nameKey: 'Gemini Ultra',
     noteKey:
-      'Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.',
+      'Stable line. Gemini 3.6–3.8 Flash / Gemini 4 series, billed per token.',
   },
   'gemini-cache': {
     nameKey: 'Gemini Cache',
     noteKey: 'High cache hit rate; Antigravity reverse proxy.',
+  },
+  'gemini-tavern': {
+    nameKey: 'Gemini Tavern',
+    noteKey: 'For role-play; gemini-4-hydrogen only.',
   },
   'grok-ultra': {
     nameKey: 'Grok Ultra',

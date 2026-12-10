@@ -29,7 +29,10 @@ import { translateServerText } from '@/lib/server-error-message'
 import type { UsageLog } from '../data/schema'
 import type { LogOtherData } from '../types'
 import { buildQuotaAuditOperation } from './quota-audit-operation'
-import { getResponseModelObservation } from './response-model'
+import {
+  getResponseModelObservation,
+  getUpstreamModelName,
+} from './response-model'
 import { getLogBillingExprB64, readTierPrices } from './tier-prices'
 
 export { normalizeTierLabel }
@@ -236,25 +239,25 @@ export function getResponseTimeColor(
 }
 
 /**
- * Format model name with mapping indicator
+ * Format model name with mapping indicator. The mapped upstream name is only
+ * returned for administrators (see getUpstreamModelName).
  */
-export function formatModelName(log: UsageLog): {
+export function formatModelName(
+  log: UsageLog,
+  isAdmin: boolean
+): {
   name: string
   isMapped: boolean
   actualModel?: string
   responseModel?: LogOtherData['response_model']
 } {
   const other = parseLogOther(log.other)
-  const isMapped = !!(
-    other?.is_model_mapped &&
-    other?.upstream_model_name &&
-    other.upstream_model_name !== ''
-  )
+  const actualModel = getUpstreamModelName(other, isAdmin)
 
   return {
     name: log.model_name,
-    isMapped,
-    actualModel: isMapped ? other.upstream_model_name : undefined,
+    isMapped: !!actualModel,
+    actualModel,
     responseModel: getResponseModelObservation(other),
   }
 }

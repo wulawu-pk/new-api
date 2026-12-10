@@ -5502,13 +5502,15 @@
     "GPT Main": "GPT 主力",
     "Low price; every request carries about 20K extra tokens of system prompt.": "价格低，每次请求会额外带约 2 万 token 的系统提示词。",
     "Claude kiro": "Claude kiro",
-    "Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "按 credit 计费，不按 token，credit 和 token 数不成固定比例。任意客户端都能用。",
+    "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "已破解降智，满血输出。按 credit 计费，不按 token，credit 和 token 数不成固定比例。任意客户端都能用。",
     "Claude ccmax": "Claude ccmax",
     "Only accepts requests sent by Claude Code; other clients get 502.": "只接受 Claude Code 发出的请求，其它客户端会返回 502。",
     "Gemini Ultra": "Gemini Ultra",
     "Gemini Cache": "Gemini 高缓",
+    "Gemini Tavern": "Gemini 酒馆",
+    "For role-play; gemini-4-hydrogen only.": "角色扮演专用，只有 gemini-4-hydrogen。",
     "High cache hit rate; Antigravity reverse proxy.": "高缓存，反代 Antigravity。",
-    "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.": "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 系列，按 token 计费。",
+    "Stable line. Gemini 3.6–3.8 Flash / Gemini 4 series, billed per token.": "稳定线路。Gemini 3.6–3.8 Flash / Gemini 4 系列，按 token 计费。",
     "Grok Ultra": "Grok Ultra",
     "Context over 200K is billed at the long-context price.": "超过 200K 上下文按长上下文价计费。",
     "Weekdays 9–12 and 14–18 Beijing time cost ×2; off-peak prices are shown. Chat API only.": "工作日北京时间 9–12、14–18 点价格 ×2，这里显示平时价。只支持 Chat 接口。",
@@ -5587,6 +5589,7 @@
     "{{count}} FAQs deleted. Click \"Save Settings\" to apply.": "已删除 {{count}} 条常见问答。点击「保存设置」以应用。",
     "{{count}} announcements deleted. Click \"Save Settings\" to apply.": "已删除 {{count}} 条公告。点击「保存设置」以应用。",
     "Gemini SDK base URL": "Gemini SDK 基础地址",
-    "Gemini REST /v1beta": "Gemini REST /v1beta"
+    "Gemini REST /v1beta": "Gemini REST /v1beta",
+    "Top up ¥1 = $1 credit": "充值 ¥1 = $1 额度"
   }
 }

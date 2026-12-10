@@ -295,4 +295,14 @@ describe('console model plaza', () => {
     expect(screen.getByText('No model with that name.')).toBeInTheDocument()
     expect(screen.queryAllByRole('region')).toHaveLength(0)
   })
+
+  it('shows the top-up rate pill in the header and links to recharge docs when signed out', async () => {
+    vi.mocked(pricingApi.getPricing).mockResolvedValue(TWO_GROUPS as never)
+    renderConsole(<ConsoleModels />)
+
+    const pill = await screen.findByRole('link', {
+      name: /Top up ¥1 = \$1 credit/,
+    })
+    expect(pill).toHaveAttribute('href', '/docs/en/recharge/')
+  })
 })

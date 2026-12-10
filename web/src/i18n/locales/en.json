@@ -5502,13 +5502,15 @@
     "GPT Main": "GPT Main",
     "Low price; every request carries about 20K extra tokens of system prompt.": "Low price; every request carries about 20K extra tokens of system prompt.",
     "Claude kiro": "Claude kiro",
-    "Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "Billed per credit, not per token; credits are not proportional to tokens. Works with any client.",
+    "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.",
     "Claude ccmax": "Claude ccmax",
     "Only accepts requests sent by Claude Code; other clients get 502.": "Only accepts requests sent by Claude Code; other clients get 502.",
     "Gemini Ultra": "Gemini Ultra",
     "Gemini Cache": "Gemini Cache",
+    "Gemini Tavern": "Gemini Tavern",
+    "For role-play; gemini-4-hydrogen only.": "For role-play; gemini-4-hydrogen only.",
     "High cache hit rate; Antigravity reverse proxy.": "High cache hit rate; Antigravity reverse proxy.",
-    "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.": "Gemini 3.1 Pro / 3.6–3.8 Flash / Gemini 4 series, billed per token.",
+    "Stable line. Gemini 3.6–3.8 Flash / Gemini 4 series, billed per token.": "Stable line. Gemini 3.6–3.8 Flash / Gemini 4 series, billed per token.",
     "Grok Ultra": "Grok Ultra",
     "Context over 200K is billed at the long-context price.": "Context over 200K is billed at the long-context price.",
     "Weekdays 9–12 and 14–18 Beijing time cost ×2; off-peak prices are shown. Chat API only.": "Weekdays 9–12 and 14–18 Beijing time cost ×2; off-peak prices are shown. Chat API only.",
@@ -5587,6 +5589,7 @@
     "{{count}} FAQs deleted. Click \"Save Settings\" to apply.": "{{count}} FAQs deleted. Click \"Save Settings\" to apply.",
     "{{count}} announcements deleted. Click \"Save Settings\" to apply.": "{{count}} announcements deleted. Click \"Save Settings\" to apply.",
     "Gemini SDK base URL": "Gemini SDK base URL",
-    "Gemini REST /v1beta": "Gemini REST /v1beta"
+    "Gemini REST /v1beta": "Gemini REST /v1beta",
+    "Top up ¥1 = $1 credit": "Top up ¥1 = $1 credit"
   }
 }

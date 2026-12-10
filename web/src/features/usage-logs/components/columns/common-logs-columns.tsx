@@ -199,8 +199,7 @@ function buildTypeDetailSegments(
       )
     }
     segments.push({
-      text:
-        parts.length > 0 ? parts.join(' · ') : t('Billed per credit'),
+      text: parts.length > 0 ? parts.join(' · ') : t('Billed per credit'),
     })
   } else if (isTieredExpr && other.is_task) {
     const taskPrices = readTierPrices(other)
@@ -741,7 +740,7 @@ export function useCommonLogsColumns(
           const log = row.original
           if (!isDisplayableLogType(log.type)) return null
 
-          const modelInfo = formatModelName(log)
+          const modelInfo = formatModelName(log, isAdmin)
 
           return (
             <div className='flex w-fit flex-col gap-0.5'>

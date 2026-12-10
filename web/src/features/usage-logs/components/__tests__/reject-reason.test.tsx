@@ -52,7 +52,14 @@ function makeLog(other: LogOtherData): UsageLog {
   }
 }
 
-function renderDetails(isAdmin: boolean): void {
+function renderDetails(
+  isAdmin: boolean,
+  other: LogOtherData = {
+    admin_info: {
+      reject_reason: 'blocked by channel policy',
+    },
+  }
+): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -63,11 +70,7 @@ function renderDetails(isAdmin: boolean): void {
   render(
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
-        log={makeLog({
-          admin_info: {
-            reject_reason: 'blocked by channel policy',
-          },
-        })}
+        log={makeLog(other)}
         isAdmin={isAdmin}
         isRoot={false}
         open
@@ -97,5 +100,26 @@ describe('usage log reject reason', () => {
 
     expect(screen.queryByText('Reject Reason')).toBeNull()
     expect(screen.queryByText('blocked by channel policy')).toBeNull()
+  })
+})
+
+describe('usage log model mapping', () => {
+  const legacy: LogOtherData = {
+    is_model_mapped: true,
+    upstream_model_name: 'upstream-line-3',
+  }
+
+  test('shows the mapped upstream model to admins', () => {
+    renderDetails(true, legacy)
+
+    expect(screen.getByText('Model Mapping')).toBeInTheDocument()
+    expect(screen.getByText('upstream-line-3')).toBeInTheDocument()
+  })
+
+  test('hides the mapped upstream model from non-admin users', () => {
+    renderDetails(false, legacy)
+
+    expect(screen.queryByText('Model Mapping')).toBeNull()
+    expect(screen.queryByText('upstream-line-3')).toBeNull()
   })
 })
