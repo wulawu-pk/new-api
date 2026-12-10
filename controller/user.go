@@ -280,6 +280,9 @@ func Register(c *gin.Context) {
 		InviterId:   inviterId,
 		Role:        common.RoleCommonUser, // 明确设置角色为普通用户
 		SignupIP:    c.ClientIP(),
+		// Device signals only feed the signup-gift guard; never stored.
+		DeviceId:          model.SignupDeviceToken(user.DeviceId),
+		DeviceFingerprint: model.SignupDeviceToken(user.DeviceFingerprint),
 	}
 	if common.EmailVerificationEnabled {
 		cleanUser.Email = user.Email

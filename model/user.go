@@ -81,8 +81,10 @@ type User struct {
 	Username             string                     `json:"username" gorm:"unique;index" validate:"max=20"`
 	Password             string                     `json:"password" gorm:"not null;" validate:"min=8,max=128"`
 	HasPassword          bool                       `json:"-" gorm:"-:all"`
-	SignupIP             string                     `json:"-" gorm:"-:all"`                 // registration client IP, not stored; Insert hands it to DB triggers as peroai.signup_ip
-	OriginalPassword     string                     `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
+	SignupIP             string                     `json:"-" gorm:"-:all"`                   // registration client IP, not stored; Insert hands it to DB triggers as peroai.signup_ip
+	DeviceId             string                     `json:"device_id,omitempty" gorm:"-:all"` // browser device id sent by the sign-up page, not stored on the user row; see exposeSignupIP
+	DeviceFingerprint    string                     `json:"device_fp,omitempty" gorm:"-:all"` // browser fingerprint hash sent by the sign-up page, not stored on the user row
+	OriginalPassword     string                     `json:"original_password" gorm:"-:all"`   // this field is only for Password change verification, don't save it to database!
 	DisplayName          string                     `json:"display_name" gorm:"index" validate:"max=20"`
 	Role                 int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
 	Status               int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
@@ -740,13 +742,42 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 	return nil
 }
 
-// exposeSignupIP publishes the registration address to triggers that run in
-// the same transaction. Only PostgreSQL has the reward triggers that read it.
-func exposeSignupIP(tx *gorm.DB, ip string) error {
-	if ip == "" || !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+// SignupDeviceToken keeps a device id or fingerprint only when it is 16 to 64
+// lowercase hex characters; anything else (missing, forged junk) becomes "".
+func SignupDeviceToken(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if len(v) < 16 || len(v) > 64 {
+		return ""
+	}
+	for _, r := range v {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return ""
+		}
+	}
+	return v
+}
+
+// exposeSignupIP publishes the registration address, device id and browser
+// fingerprint to triggers that run in the same transaction, as the
+// transaction-local settings peroai.signup_ip / signup_device / signup_fp.
+// Only PostgreSQL has the reward triggers that read them.
+func (user *User) exposeSignupIP(tx *gorm.DB) error {
+	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 		return nil
 	}
-	return tx.Exec("SELECT set_config('peroai.signup_ip', ?, true)", ip).Error
+	for _, kv := range [][2]string{
+		{"peroai.signup_ip", user.SignupIP},
+		{"peroai.signup_device", SignupDeviceToken(user.DeviceId)},
+		{"peroai.signup_fp", SignupDeviceToken(user.DeviceFingerprint)},
+	} {
+		if kv[1] == "" {
+			continue
+		}
+		if err := tx.Exec("SELECT set_config(?, ?, true)", kv[0], kv[1]).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (user *User) Insert(inviterId int) error {
@@ -755,7 +786,7 @@ func (user *User) Insert(inviterId int) error {
 			if err := user.prepareForInsert(tx); err != nil {
 				return err
 			}
-			if err := exposeSignupIP(tx, user.SignupIP); err != nil {
+			if err := user.exposeSignupIP(tx); err != nil {
 				return err
 			}
 			user.Quota = common.QuotaForNewUser
@@ -822,7 +853,7 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
 		}
-		if err := exposeSignupIP(tx, user.SignupIP); err != nil {
+		if err := user.exposeSignupIP(tx); err != nil {
 			return err
 		}
 		user.Quota = common.QuotaForNewUser
