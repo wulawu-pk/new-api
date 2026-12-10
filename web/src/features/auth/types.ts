@@ -43,6 +43,9 @@ export interface RegisterPayload {
   verification_code?: string
   aff_code?: string
   turnstile?: string
+  /** Filled in by register(); see lib/device.ts. */
+  device_id?: string
+  device_fp?: string
 }
 
 export interface PasswordResetPayload {

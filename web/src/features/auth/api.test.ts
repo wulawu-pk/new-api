@@ -23,7 +23,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { api, type RefreshOutcome } from '@/lib/api'
 import type { AuthBundle } from '@/stores/auth-store'
 
-import { executeLogout } from './api'
+import { executeLogout, register } from './api'
 import { useOAuthLogin } from './hooks/use-oauth-login'
 import { consumeOAuthLoginRedirect } from './lib/oauth-callback-mode'
 
@@ -178,4 +178,17 @@ describe('logout coordination', () => {
       })
     ).rejects.toBe(originalError)
   })
+})
+
+// The gift guard reads these to grant one signup gift per device.
+test('registration sends the device id and browser fingerprint', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } } as never)
+  await register({ username: 'u', password: 'p' })
+  const body = post.mock.calls[0]?.[1] as Record<string, string>
+  expect(post.mock.calls[0]?.[0]).toBe('/api/user/register')
+  expect(body.device_id).toMatch(/^[0-9a-f]{32}$/)
+  expect(body.device_fp).toMatch(/^[0-9a-f]{64}$/)
+  expect(body.username).toBe('u')
 })

@@ -23,7 +23,7 @@ For commercial licensing, please contact support@quantumnous.com
  * prevails. Keep it in step, clause for clause, when the Chinese text
  * changes.
  */
-export const PRIVACY_POLICY_EN = `**Last updated: 2026-11-24　Effective: 2026-11-24**
+export const PRIVACY_POLICY_EN = `**Last updated: 2026-12-11　Effective: 2026-12-11**
 
 This policy explains what information peroai ("the Site") collects when you use peroai.cc, api.peroai.cc and related services, how it is used and shared, how long it is kept, and the rights you have. This policy forms part of the [User Agreement](/user-agreement).
 
@@ -45,9 +45,10 @@ For every call to a model API, the Site records: the time, the name of the key u
 
 ### 3. IP addresses and access information
 
-- **IP addresses are not recorded in call records by default.** You can turn on "Record IP address" on the "Security" page; usage logs and error logs after that will include the source IP of each request, so you can check unusual calls.
+- For every call to a model API, the Site records the source IP and its country or region, for the Site's operators to troubleshoot and prevent abuse; they are not shown in your usage logs. You can turn on "Record IP address" on the "Security" page; your own usage logs and error logs after that will also show the source IP, so you can check unusual calls.
 - Security operations such as signing in, changing your password and deleting your account record the IP address and time, for account security auditing.
 - The web servers produce operational logs containing the visiting IP, the path and the time, used for troubleshooting and defending against attacks; they are overwritten on a rolling basis by log size.
+- **Device information at sign-up**: when you create an account, the Site collects a randomly generated device identifier and a digest computed from browser traits (screen, timezone, languages, hardware and graphics parameters, etc.), used only to tell whether the same device claims the signup gift more than once. The Site does not store them in your account profile or use them for anything else.
 
 ### 4. Top-up and transaction information
 
@@ -89,7 +90,7 @@ Apart from the cases above, the Site discloses your information only: with your 
 
 ## 4. Cookies and local storage
 
-The Site uses necessary cookies to keep you signed in, and stores preferences such as the interface language, theme and table pagination in the browser's local storage. This information is used only for the website's own features, not for cross-site tracking. Clearing your browser data signs you out and restores the default settings.
+The Site uses necessary cookies to keep you signed in, and stores preferences such as the interface language, theme and table pagination in the browser's local storage, along with the device identifier described above that prevents repeated signup-gift claims. This information is used only for the website's own features, not for cross-site tracking. Clearing your browser data signs you out and restores the default settings.
 
 ## 5. Storage and security
 
@@ -107,7 +108,7 @@ The Site uses necessary cookies to keep you signed in, and stores preferences su
 
 - **View and export**: view your profile, API keys, usage logs and top-up records in the console, and export your usage logs.
 - **Correct**: change your username, email, password and security settings in your personal settings.
-- **Turn off IP recording**: turn IP recording for call logs on or off at any time on the "Security" page.
+- **IP display**: turn on or off at any time on the "Security" page whether your own usage logs show the source IP.
 - **Delete your account**: delete your account on the "Security" page. After deletion you can no longer sign in, the API keys under the account stop working, and the remaining balance is not refunded (see section 7 of the User Agreement).
 - **Other requests**: to get a copy of your personal information, delete specific data or withdraw consent, email [support@peroai.cc](mailto:support@peroai.cc). To protect your account, the Site will first verify your identity, and will reply within a reasonable time.
 
