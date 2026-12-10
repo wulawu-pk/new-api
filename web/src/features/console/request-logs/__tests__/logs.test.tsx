@@ -382,6 +382,25 @@ describe('billing basis in the detail', () => {
     expect(within(detail).queryByText('UserAgent')).not.toBeInTheDocument()
   })
 
+  it('leaves the client IP, country and missing-UA marker out of a customer’s own view', async () => {
+    const detail = await openDetail(
+      {
+        billing_mode: 'ratio',
+        group_ratio: 0.5,
+        user_group_ratio: -1,
+        admin_info: {
+          client_ip: '203.0.113.9',
+          client_country: 'CN',
+          no_user_agent: true,
+        },
+      },
+      { model_name: 'gpt-6-astra', group: 'gpt-pro' }
+    )
+    expect(within(detail).queryByText('Client IP')).not.toBeInTheDocument()
+    expect(within(detail).queryByText('203.0.113.9')).not.toBeInTheDocument()
+    expect(within(detail).queryByText('UserAgent')).not.toBeInTheDocument()
+  })
+
   it('leaves the upstream error out of a customer’s own view', async () => {
     const detail = await openDetail(
       {
@@ -663,6 +682,37 @@ describe('console logs page for admins', () => {
     expect(
       within(detail).getByText('claude-cli/2.1.98 (external, cli)')
     ).toBeInTheDocument()
+  })
+
+  it('shows an admin the client IP with its country and flags a missing User-Agent', async () => {
+    vi.mocked(logsApi.getAllLogs).mockResolvedValue(
+      PAGE(
+        [
+          log({
+            other: JSON.stringify({
+              group_ratio: 0.5,
+              admin_info: {
+                client_ip: '27.8.134.143',
+                client_country: 'CN',
+                no_user_agent: true,
+              },
+            }),
+          }),
+        ],
+        1
+      )
+    )
+    const user = userEvent.setup()
+    renderConsole(<ConsoleLogs />)
+    const row = (await screen.findByText('gpt-6-astra')).closest(
+      'tr'
+    ) as HTMLElement
+    await user.click(row)
+    const detail = row.nextElementSibling as HTMLElement
+    expect(within(detail).getByText('Client IP')).toBeInTheDocument()
+    expect(within(detail).getByText('27.8.134.143 · CN')).toBeInTheDocument()
+    expect(within(detail).getByText('UserAgent')).toBeInTheDocument()
+    expect(within(detail).getByText('Not sent')).toBeInTheDocument()
   })
 
   it('shows an admin the upstream’s own error text under the neutral one', async () => {

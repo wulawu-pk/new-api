@@ -71,6 +71,11 @@ export type ConsoleLogRow = {
   reasoningEffort: string
   /** Client that sent the request, from its User-Agent header; '' when unknown. */
   userAgent: string
+  /** True when the request had no User-Agent header (admin view only). */
+  noUserAgent: boolean
+  /** Caller IP and Cloudflare country (admin view only); '' when unknown. */
+  clientIp: string
+  clientCountry: string
   /**
    * The upstream's own error text behind the neutral one in `content`; ''
    * when none was kept. Backend writes it to admin_info, so only the admin
@@ -125,6 +130,15 @@ export function toConsoleLogRow(log: UsageLog): ConsoleLogRow {
     userAgent:
       typeof other?.admin_info?.user_agent === 'string'
         ? other.admin_info.user_agent.trim()
+        : '',
+    noUserAgent: other?.admin_info?.no_user_agent === true,
+    clientIp:
+      typeof other?.admin_info?.client_ip === 'string'
+        ? other.admin_info.client_ip.trim()
+        : '',
+    clientCountry:
+      typeof other?.admin_info?.client_country === 'string'
+        ? other.admin_info.client_country.trim()
         : '',
     upstreamError:
       typeof other?.admin_info?.upstream_error === 'string'

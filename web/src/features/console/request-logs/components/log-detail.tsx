@@ -174,6 +174,18 @@ export function LogDetail(props: {
   // admin_info, so an ordinary customer's own view never carries it.
   if (props.showChannel && row.userAgent) {
     cells.push({ label: t('UserAgent'), value: row.userAgent })
+  } else if (props.showChannel && row.noUserAgent) {
+    cells.push({ label: t('UserAgent'), value: t('Not sent') })
+  }
+
+  // Admin-only as well: recorded for abuse checks on every relay request.
+  if (props.showChannel && row.clientIp) {
+    cells.push({
+      label: t('Client IP'),
+      value: row.clientCountry
+        ? `${row.clientIp} · ${row.clientCountry}`
+        : row.clientIp,
+    })
   }
 
   if (props.showChannel && row.channel > 0) {

@@ -148,6 +148,12 @@ export interface LogOtherData {
     channel_affinity?: ChannelAffinityInfo
     // Client that sent the request, as its User-Agent header said (admin only)
     user_agent?: string
+    // Set when the request carried no User-Agent at all (admin only)
+    no_user_agent?: boolean
+    // Caller address and Cloudflare country code, recorded on every relay
+    // request regardless of the customer's own IP setting (admin only)
+    client_ip?: string
+    client_country?: string
     // The upstream's own error text behind a neutral error log (admin only)
     upstream_error?: string
     // Top-up audit fields (type=1, admin only)
