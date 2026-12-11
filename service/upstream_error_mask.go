@@ -100,7 +100,12 @@ func scrubUpstreamText(message string) (string, bool) {
 	// Only fixed protocol diagnostics and numeric bounds are safe to echo.
 	// Free-form substitutions can contain short, unconfigured routing names.
 	switch text {
-	case "This model is not supported on the Chat Completions endpoint", "Request body must be valid UTF-8 JSON. Send UTF-8 encoded bytes.":
+	case "This model is not supported on the Chat Completions endpoint", "Request body must be valid UTF-8 JSON. Send UTF-8 encoded bytes.",
+		// Claude protocol hints seen in production error logs; they name no upstream and tell
+		// the customer exactly which request field to change.
+		"This model requires adaptive thinking. Omit thinking or set thinking.type=adaptive and configure output_config.effort.",
+		"This model does not support forced tool_choice. Use auto or none (tool_choice.type for the Messages API).",
+		"Omit thinking or set thinking.type to adaptive or between_tools.":
 		return text, true
 	}
 	if publicParameterLimit.MatchString(text) || publicUnsupportedParameter.MatchString(text) {

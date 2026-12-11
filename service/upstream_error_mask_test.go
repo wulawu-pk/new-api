@@ -98,6 +98,9 @@ func TestPublicUpstreamErrorKeepsUsefulRequestErrors(t *testing.T) {
 		"This model is not supported on the Chat Completions endpoint",
 		"Request body must be valid UTF-8 JSON. Send UTF-8 encoded bytes.",
 		"max_tokens must be less than or equal to 128000",
+		"This model requires adaptive thinking. Omit thinking or set thinking.type=adaptive and configure output_config.effort.",
+		"This model does not support forced tool_choice. Use auto or none (tool_choice.type for the Messages API).",
+		"Omit thinking or set thinking.type to adaptive or between_tools.",
 	} {
 		got := PublicUpstreamError(c, upstreamOpenAIError(400, message, "invalid_request_error", "invalid_value"))
 		assert.Equal(t, 400, got.StatusCode)
