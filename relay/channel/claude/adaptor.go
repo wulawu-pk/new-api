@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -158,6 +160,13 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 }
 
 func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (any, error) {
+	if info != nil && requestBody != nil && info.ChannelType == constant.ChannelTypeAnthropic && info.ChannelOtherSettings.ClaudeToolIDRewrite {
+		body, err := io.ReadAll(requestBody)
+		if err != nil {
+			return nil, err
+		}
+		requestBody = bytes.NewReader(RewriteClaudeToolIDs(body))
+	}
 	return channel.DoApiRequest(a, c, info, requestBody)
 }
 
