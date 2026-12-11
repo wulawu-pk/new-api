@@ -55,6 +55,18 @@ export const GROUP_META: Record<string, GroupMeta> = {
     noteKey:
       'Only accepts requests sent by Claude Code; other clients get 502.',
   },
+  'claude-max': {
+    nameKey: 'claude-max (light injection)',
+    noteKey: 'Any client. Each request carries a small cached prefix.',
+  },
+  'claude-max-0inj': {
+    nameKey: 'claude-max (no injection)',
+    noteKey: 'Any client. No injected prompt.',
+  },
+  'claude-fable': {
+    nameKey: 'claude-fable (light injection)',
+    noteKey: 'Claude Fable 5 / 5.1 / 5.2 only. Any client.',
+  },
   'gemini-ultra': {
     nameKey: 'Gemini Ultra',
     noteKey:
