@@ -18,6 +18,7 @@ import (
 var (
 	ErrAccountEmailInvalid    = errors.New("Please enter a valid email address")
 	ErrAccountEmailRestricted = errors.New("This email address is not allowed by the administrator's email policy.")
+	ErrAccountEmailDisposable = errors.New("Temporary email addresses are not supported. Please use a regular email address.")
 	ErrEmailBindingDelivery   = errors.New("Verification email could not be sent. Start email verification again.")
 )
 
@@ -50,6 +51,12 @@ func ValidateAccountEmail(email string) (string, error) {
 	}
 	if common.EmailAliasRestrictionEnabled && strings.ContainsAny(parts[0], "+.") {
 		return "", ErrAccountEmailRestricted
+	}
+	disposable, err := disposableEmailChecker(email)
+	if err != nil {
+		common.SysLog(common.LogText("Disposable email lookup unavailable for domain %q; allowing address", parts[1]))
+	} else if disposable {
+		return "", ErrAccountEmailDisposable
 	}
 	return email, nil
 }
