@@ -1,5 +1,7 @@
 # English translations
 
+account.email_disposable: "Temporary email addresses are not supported. Please use a regular email address."
+
 # Errors returned to AI clients
 common.database_error: "Database error, please contact the administrator"
 auth.user_banned: "User has been banned"
