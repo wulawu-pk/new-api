@@ -704,6 +704,33 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	assert.Equal(t, int64(1), countLogs(t))
 }
 
+func TestPollingRetriesFailedRefundOnce(t *testing.T) {
+	truncate(t)
+	previousLimit := constant.TaskQueryLimit
+	constant.TaskQueryLimit = 100
+	t.Cleanup(func() { constant.TaskQueryLimit = previousLimit })
+	const userID, channelID, quota = 410, 411, 1200
+	seedUser(t, userID, common.MaxWalletQuota)
+	seedTaskPollingChannel(t, channelID, true)
+	task := seedPollingTask(t, channelID, "retry_refund", "upstream_retry_refund")
+	task.UserId, task.Quota, task.SubmitTime = userID, quota, time.Now().Unix()
+	require.NoError(t, model.DB.Save(task).Error)
+	previous := GetTaskAdaptorFunc
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor {
+		return &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{TaskID: task.GetUpstreamTaskID(), Status: model.TaskStatusFailure}}
+	}
+	t.Cleanup(func() { GetTaskAdaptorFunc = previous })
+	RunTaskPollingOnce(context.Background(), nil)
+	require.Equal(t, quota, getTaskQuota(t, task.ID))
+	require.True(t, model.HasUnfinishedSyncTasks())
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", userID).Update("quota", 1000).Error)
+	RunTaskPollingOnce(context.Background(), nil)
+	RunTaskPollingOnce(context.Background(), nil)
+	require.Equal(t, 1000+quota, getUserQuota(t, userID))
+	require.Zero(t, getTaskQuota(t, task.ID))
+	require.EqualValues(t, 1, countLogs(t))
+}
+
 func TestRunTaskPollingOnceDoesNotRefundHistoricalFailedTask(t *testing.T) {
 	truncate(t)
 

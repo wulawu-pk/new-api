@@ -42,3 +42,10 @@
 - 改法：以非空上游任务号作为已受理屏障；已受理后忽略客户端取消对登记路径的中止，使用脱离客户端取消且有 15 秒超时的 context 写任务；补预扣或登记失败时保留预扣并记上游任务号、渠道、用户、金额。无上游任务号时保留既有失败退款行为。
 - 验证：`GOWORK=off go test -count=1 ./controller -run '^TestExecuteTaskSubmission'` 通过。
 - T1：`TestExecuteTaskSubmissionKeepsPrechargeWhenAcceptedTaskReserveFails` 增加实际预扣 100、目标金额 600 的数据库断言；修复前任务行错误地登记了 600。`controller/relay.go` 在补预扣失败时登记会话实际预扣额，防止后续轮询按 600 退款。全部任务提交目标测试通过。
+- 提交：`aae6e5db851b`。
+
+## TASK-01：失败任务补退
+
+- `service/task_polling.go` 在终态条件更新时一并登记待退款，调度器重启后可从任务行恢复。`model/task.go` 新列默认 false，历史失败任务不参与补退。
+- `service/task_billing.go`、`model/task_refund.go` 将清除预扣、钱包或订阅退款、令牌退款、回减用量放在同一事务，复用 `model/user.go`、`model/token.go`、`model/subscription.go` 中的额度更新。成功后刷新缓存并记日志。
+- `service/task_polling_test.go` 的 `TestPollingRetriesFailedRefundOnce` 先确认钱包达上限时退款失败，调度器错误地返回无待办。修复后恢复钱包额度，再轮询两次只退款一次。`GOWORK=off go test -count=1 ./service/...` 通过。数据库实测使用 SQLite。
