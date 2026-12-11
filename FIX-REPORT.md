@@ -1,0 +1,14 @@
+# 修复进度报告
+
+## 基线验证
+
+- 当前分支：`fix/review-1211`，起始工作区干净。
+- `GOWORK=off go test -count=1 ./...`（修改前）未通过：`TestAuditDatabaseMatrix` 在 Windows 清理 SQLite 文件时因文件仍被占用失败；`TestUpstreamGetBody_HTTP2RetryAfterGracefulGoAway_PassThrough` 与 `TestUpstreamGetBody_HTTP2CannotRetryWithoutGetBody` 遇到本机 TCP 连接被软件中止。主包也因 `web/dist` 不存在无法构建测试。
+- 项目根目录 `AGENTS.md` 已被运行环境拦截，无法读取；项目约定提及的 `.agents/rules/billing.md` 不存在。未尝试读取或执行其中不可见内容。
+
+## SEC-01：兑换错误日志不记录完整卡密
+
+- 文件：`controller/user.go`、`controller/redemption_log.go`、`controller/redemption_log_test.go`。
+- 失败测试先行：`TestRedemptionKeyLogValueMasksMiddle`、`TestRedemptionKeyLogValueHidesShortKeys` 在添加实现前因 `maskRedemptionKey` 未定义而编译失败；实现后通过。日志现在仅记录前后四位掩码，短卡密整体掩码。
+- 额外检索兑换和令牌相关日志写入点，未发现其他直接将卡密明文写入日志的命中；日志搜索需按每次新增发现继续复核。
+- SEC-01：`TestRedemptionKeyLogValueHidesShortKeys` 增加 8 位输入，修复前返回 `1234****5678`，所有字符均可恢复。`controller/redemption_log.go` 在长度恰为 8 时也完全遮盖，目标测试通过。
