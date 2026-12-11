@@ -19,3 +19,10 @@
 - 文件：`controller/redemption.go`、`model/redemption.go`、`model/redemption_test.go`。
 - 失败测试先行：`TestRedemptionEditDoesNotOverwriteConcurrentRedeem` 在修复前断言实际暴露 `status` 被恢复为启用且兑换时间/使用者被清空；实现后的测试验证编辑字段可以更新、兑换状态及关联字段保留，且状态接口无法将已用卡改回可用。
 - 改法：信息编辑仅以 map 更新名称、额度、过期时间；状态单独更新且带非已用状态条件。兑换事务字段不会由编辑保存。
+- 提交：`fc3a5b23fc4d`。
+
+## B1：结算按钱包与令牌资金腿分别重试
+
+- 文件：`service/billing_session.go`、`service/billing_session_test.go`。
+- 失败测试先行：`TestSettleRetriesFailedTokenLegWithoutRepeatingFunding` 注入令牌更新失败；修复前第二次结算被整体 settled 状态跳过，余额未补扣。
+- 改法：资金腿失败记录 userId、tokenId、金额及 leg 后返回；令牌腿失败不标记 settled，保留 fundingSettled，使重试仅执行未完成的令牌腿。成功后才更新订阅日志差额。
