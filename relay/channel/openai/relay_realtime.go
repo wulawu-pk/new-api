@@ -187,7 +187,9 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					localUsage.OutputTokenDetails.AudioTokens += audioToken
 				}
 
-				err = helper.WssString(c, clientConn, string(message))
+				client := helper.PublicResponseModel(message, "session.model", info.OriginModelName)
+				client = helper.PublicResponseModel(client, "response.model", info.OriginModelName)
+				err = helper.WssString(c, clientConn, string(client))
 				if err != nil {
 					errChan <- fmt.Errorf("error writing to client: %v", err)
 					return

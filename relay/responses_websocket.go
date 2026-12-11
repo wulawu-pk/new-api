@@ -436,6 +436,7 @@ func (s *responsesWSSession) forwardCallEvents(c *gin.Context, state *responsesW
 					continue
 				}
 				incoming.body = openaichannel.SanitizeResponsesEvent(billingBody, echo, audit)
+				incoming.body = helper.PublicResponseModel(incoming.body, "response.model", info.OriginModelName)
 				// A private or unknown frame is withheld from the client, but it
 				// still feeds correlation, billing and terminal detection below.
 				withheld = len(incoming.body) == 0

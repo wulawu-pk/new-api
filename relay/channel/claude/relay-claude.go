@@ -204,7 +204,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		if !keepFrame {
 			return nil
 		}
-		data = string(projectedFrame)
+		data = string(helper.PublicResponseModel(projectedFrame, "message.model", info.OriginModelName))
 		helper.ClaudeChunkData(c, claudeResponse, data)
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
 		state, err := claudeToChatStreamState(info)
@@ -542,7 +542,7 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		recordClaudeServerToolUse(info, claudeResponse.Usage.ServerToolUse)
 	}
 
-	service.IOCopyBytesGracefully(c, httpResp, responseData)
+	service.IOCopyBytesGracefully(c, httpResp, helper.PublicResponseModel(responseData, "model", info.OriginModelName))
 	return nil
 }
 

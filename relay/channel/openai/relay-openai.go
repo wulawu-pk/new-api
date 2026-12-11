@@ -25,6 +25,7 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	}
 
 	chat := isCompatibleChat(info)
+	data = string(helper.PublicResponseModel([]byte(data), "model", info.OriginModelName))
 	if !forceFormat && !thinkToContent {
 		if chat {
 			data = string(cleanChatBody(c, cleanChatChoices(c, common.StringToByteSlice(data))))
@@ -203,6 +204,9 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		info.CountBillableToolCall(dto.BuildInCallFunctionCall, name)
 	}
 
+	if info.OriginModelName != "" {
+		model = info.OriginModelName
+	}
 	HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
 
 	return usage, nil
@@ -380,7 +384,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		responseBody = trimChatCompletionsBody(responseBody, info.ClientStopSequences)
 	}
 
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	service.IOCopyBytesGracefully(c, resp, helper.PublicResponseModel(responseBody, "model", info.OriginModelName))
 
 	return &simpleResponse.Usage, nil
 }

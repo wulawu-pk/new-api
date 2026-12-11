@@ -49,3 +49,9 @@
 - `service/task_polling.go` 在终态条件更新时一并登记待退款，调度器重启后可从任务行恢复。`model/task.go` 新列默认 false，历史失败任务不参与补退。
 - `service/task_billing.go`、`model/task_refund.go` 将清除预扣、钱包或订阅退款、令牌退款、回减用量放在同一事务，复用 `model/user.go`、`model/token.go`、`model/subscription.go` 中的额度更新。成功后刷新缓存并记日志。
 - `service/task_polling_test.go` 的 `TestPollingRetriesFailedRefundOnce` 先确认钱包达上限时退款失败，调度器错误地返回无待办。修复后恢复钱包额度，再轮询两次只退款一次。`GOWORK=off go test -count=1 ./service/...` 通过。数据库实测使用 SQLite。
+- 提交：`02e34548116f`。
+
+## LEAK-01：客户响应中的模型名
+
+- `relay/helper/response_model.go`、OpenAI 和 Claude 响应处理器以及 Responses WebSocket 出口在生成客户响应时使用请求模型名。上游模型仍供管理员审计与计费使用。
+- `relay/response_model_test.go` 的 `TestResponseModelHandlersCaptureBeforeConversion` 在 Chat、Responses、Claude 的普通响应和流式响应中均先观察到内部名称；修复后六条路径与原有用量、模型审计断言均通过。

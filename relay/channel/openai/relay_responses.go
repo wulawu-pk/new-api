@@ -61,6 +61,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	imageCounter.Commit(info)
 
 	responseBody = rewriteSGLangResponsesCreatedAt(info, responseBody, "created_at", responsesResponse.CreatedAt)
+	responseBody = helper.PublicResponseModel(responseBody, "model", info.OriginModelName)
 	service.IOCopyBytesGracefully(c, resp, SanitizeResponsesResponse(responseBody, ExtractResponsesEchoFields(c, info), relaycommon.GetResponsesSanitizeAudit(c)))
 
 	return usage, nil
@@ -90,6 +91,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		raw := common.StringToByteSlice(data)
 		accumulator.Observe(&streamResponse, raw)
 		if streamResponse.Response != nil {
+			raw = helper.PublicResponseModel(raw, "response.model", info.OriginModelName)
 			raw = rewriteSGLangResponsesCreatedAt(info, raw, "response.created_at", streamResponse.Response.CreatedAt)
 		}
 		if client := SanitizeResponsesEvent(raw, echo, audit); len(client) > 0 {

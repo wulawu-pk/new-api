@@ -303,7 +303,8 @@ func TestResponseModelHandlersCaptureBeforeConversion(t *testing.T) {
 		{"gemini to responses stream", geminiStream, types.RelayFormatOpenAIResponses, true, gemini.GeminiResponsesStreamHandler},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 			info := &relaycommon.RelayInfo{
 				OriginModelName: "requested", RelayFormat: tc.format, RelayMode: relayconstant.RelayModeChatCompletions,
@@ -313,6 +314,11 @@ func TestResponseModelHandlersCaptureBeforeConversion(t *testing.T) {
 			}
 			usage, apiErr := tc.handler(c, info, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body))})
 			require.Nil(t, apiErr)
+			switch tc.name {
+			case "chat", "chat stream", "responses", "responses stream", "claude", "claude stream":
+				assert.NotContains(t, recorder.Body.String(), `"returned"`)
+				assert.Contains(t, recorder.Body.String(), `"requested"`)
+			}
 			require.NotNil(t, usage)
 			assert.Equal(t, 5, usage.TotalTokens)
 			require.NotNil(t, info.ResponseModel)
