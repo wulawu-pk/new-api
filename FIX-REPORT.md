@@ -74,3 +74,10 @@
 
 - `service/upstream_error_mask.go` 对自由格式的上游参数错误整体掩码，仅放行固定的公开协议诊断、已知公开参数和数值限制。
 - `service/upstream_error_mask_test.go` 的 `TestPublicBadRequestMasksShortInternalNames` 修复前原样输出 `r7`，修复后还验证短渠道名、未配置的上游名和原始诊断。`GOWORK=off go test -count=1 ./service/...` 通过。
+- 提交：`588510e87416`。
+
+## 全量验证
+
+- 本地离线执行，使用 Go overlay 从工作区外提供 `web/dist/index.html` 占位。`GOWORK=off go build ./...` 和 `GOWORK=off go vet ./...` 均通过。
+- `GOWORK=off go test -count=1 ./...` 退出码为 1。`TestAuditDatabaseMatrix` 和 `TestAccessAndPanicLogsFollowLogRotation` 在 Windows 删除仍打开的 SQLite 或日志文件时失败。`TestUpstreamGetBody_HTTP2RetryAfterGracefulGoAway_PassThrough` 和 `TestUpstreamGetBody_HTTP2CannotRetryWithoutGetBody` 遇到本机 TCP 连接中止。前三项基线记录见上文（数据库与两项 HTTP/2）；日志轮转另在 `d80424bb` 的独立工作树重现同一文件占用错误。最终运行未观察到其他失败用例。
+- 10 项修复各占一个提交。数据库退款事务在 SQLite 验证，MySQL、PostgreSQL 未实测。详细运行日志保存在本机临时目录的 `review1211-verified.log`。
