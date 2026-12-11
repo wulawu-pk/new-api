@@ -57,15 +57,15 @@ export const GROUP_META: Record<string, GroupMeta> = {
   },
   'claude-max': {
     nameKey: 'claude-max (light injection)',
-    noteKey: 'First-hand account pool, traceable. Any client. Each request carries a small cached prefix.',
+    noteKey: 'First-hand account pool, traceable, freshly signed. Any client. Each request carries a small cached prefix.',
   },
   'claude-max-0inj': {
     nameKey: 'claude-max (no injection)',
-    noteKey: 'First-hand account pool, traceable. Any client. No injected prompt.',
+    noteKey: 'First-hand account pool, traceable, freshly signed. Any client. No injected prompt.',
   },
   'claude-fable': {
     nameKey: 'claude-fable (light injection)',
-    noteKey: 'First-hand account pool, traceable. Claude Fable 5 / 5.1 / 5.2 only. Any client.',
+    noteKey: 'First-hand account pool, traceable, freshly signed. Claude Fable 5 / 5.1 / 5.2 only. Any client.',
   },
   'gemini-ultra': {
     nameKey: 'Gemini Ultra',
