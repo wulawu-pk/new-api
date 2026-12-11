@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -480,7 +481,8 @@ func executeTaskSubmissionWith(
 	durable := false
 	stage := "start"
 	defer func() {
-		if !durable && relayInfo.Billing != nil {
+		accepted := result != nil && result.UpstreamTaskID != ""
+		if !durable && !accepted && relayInfo.Billing != nil {
 			diagnostics.refund(stage)
 			relayInfo.Billing.Refund(c)
 		}
@@ -543,10 +545,16 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
+		accepted := result != nil && result.UpstreamTaskID != ""
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
-			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
-			break
+			if !accepted {
+				taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+				break
+			}
+		}
+		if accepted {
+			taskErr = nil
 		}
 		if taskErr == nil {
 			diagnostics.attemptSucceeded(retryParam.GetRetry()+1, result)
@@ -589,26 +597,38 @@ func executeTaskSubmissionWith(
 	}
 	if requestErr := c.Request.Context().Err(); requestErr != nil {
 		diagnostics.cancelled("before_reserve", retryParam.GetRetry()+1)
-		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+		if result == nil || result.UpstreamTaskID == "" {
+			return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+		}
 	}
 
+	var reserveErr error
+	channelId := 0
+	if relayInfo.ChannelMeta != nil {
+		channelId = relayInfo.ChannelMeta.ChannelId
+	}
 	// Reserve any submit-time upward billing adjustment before persistence.
-	// This keeps insertion failures fully refundable while ensuring settlement
-	// after the barrier normally has a zero positive delta.
 	if relayInfo.Billing != nil {
 		stage = "reserve"
 		diagnostics.reserve("reserve_start", result.Quota)
-		if reserveErr := relayInfo.Billing.Reserve(result.Quota); reserveErr != nil {
-			common.SysError(common.LogText("reserve adjusted task billing error: %s", reserveErr.Error()))
-			taskErr = service.TaskErrorWrapperLocal(errors.New("insufficient quota for adjusted task cost"), string(types.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
-			diagnostics.failed("reserve", "insufficient_quota", taskErr, false)
-			return nil, taskErr
+		if reserveErr = relayInfo.Billing.Reserve(result.Quota); reserveErr != nil {
+			if result.UpstreamTaskID == "" {
+				taskErr = service.TaskErrorWrapperLocal(errors.New("insufficient quota for adjusted task cost"), string(types.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
+				diagnostics.failed("reserve", "insufficient_quota", taskErr, false)
+				return nil, taskErr
+			}
+			common.SysError(common.LogText("accepted task reserve failed (upstream_task_id=%s, channel_id=%d, user_id=%d, amount=%d): %s",
+				result.UpstreamTaskID, channelId, relayInfo.UserId, result.Quota, reserveErr.Error()))
+			diagnostics.failed("reserve", "insufficient_quota", service.TaskErrorWrapperLocal(reserveErr, string(types.ErrorCodeInsufficientUserQuota), http.StatusForbidden), true)
+		} else {
+			diagnostics.reserve("reserve_complete", result.Quota)
 		}
-		diagnostics.reserve("reserve_complete", result.Quota)
 	}
 	if requestErr := c.Request.Context().Err(); requestErr != nil {
 		diagnostics.cancelled("before_insert", retryParam.GetRetry()+1)
-		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+		if result == nil || result.UpstreamTaskID == "" {
+			return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+		}
 	}
 
 	stage = "insert"
@@ -629,6 +649,10 @@ func executeTaskSubmissionWith(
 		TieredSnapshot:  relayInfo.TieredBillingSnapshot,
 	}
 	task.Quota = result.Quota
+	if reserveErr != nil {
+		// Polling can only settle against or refund funds actually collected.
+		task.Quota = relayInfo.Billing.GetPreConsumedQuota()
+	}
 	task.Data = result.TaskData
 	if len(result.PluginState) > 0 {
 		task.PrivateData.PluginState = result.PluginState
@@ -677,8 +701,11 @@ func executeTaskSubmissionWith(
 		}
 	}
 	diagnostics.insertStart(task)
-	if insertErr := task.InsertWithContext(c.Request.Context(), insertOmits...); insertErr != nil {
-		common.SysError(common.LogText("insert task error: %s", insertErr.Error()))
+	insertContext, cancelInsert := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 15*time.Second)
+	defer cancelInsert()
+	if insertErr := task.InsertWithContext(insertContext, insertOmits...); insertErr != nil {
+		common.SysError(common.LogText("accepted task persistence failed (upstream_task_id=%s, channel_id=%d, user_id=%d, amount=%d): %s",
+			result.UpstreamTaskID, task.ChannelId, task.UserId, result.Quota, insertErr.Error()))
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to persist task"), "task_insert_failed", http.StatusInternalServerError)
 		diagnostics.failed("insert", "database_error", taskErr, false)
 		return nil, taskErr
@@ -686,6 +713,11 @@ func executeTaskSubmissionWith(
 	durable = true
 	stage = "settle"
 	diagnostics.durable(task)
+	if reserveErr != nil {
+		taskErr = service.TaskErrorWrapperLocal(errors.New("task was accepted but additional quota could not be reserved; manual reconciliation required"), "task_billing_reserve_failed", http.StatusInternalServerError)
+		diagnostics.failed("reserve", "billing_reserve_failed", taskErr, true)
+		return nil, taskErr
+	}
 	diagnostics.settleStart(task, result.Quota)
 
 	if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {

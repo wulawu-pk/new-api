@@ -34,6 +34,7 @@ type taskSubmissionTestBilling struct {
 	events     *[]string
 	settleErr  error
 	reserveErr error
+	precharged int
 	onSettle   func()
 	refunds    int
 }
@@ -52,7 +53,7 @@ func (b *taskSubmissionTestBilling) Refund(*gin.Context) {
 }
 
 func (b *taskSubmissionTestBilling) NeedsRefund() bool        { return b.refunds == 0 }
-func (b *taskSubmissionTestBilling) GetPreConsumedQuota() int { return 0 }
+func (b *taskSubmissionTestBilling) GetPreConsumedQuota() int { return b.precharged }
 func (b *taskSubmissionTestBilling) Reserve(int) error {
 	*b.events = append(*b.events, "reserve")
 	return b.reserveErr
@@ -133,7 +134,7 @@ func TestPresentTaskSubmissionUsesHostOpenAIVideoCreateReceipt(t *testing.T) {
 	assert.NotContains(t, recorder.Body.String(), "task_id")
 }
 
-func TestExecuteTaskSubmissionRefundsWhenInsertFails(t *testing.T) {
+func TestExecuteTaskSubmissionDoesNotRefundAcceptedTaskWhenInsertFails(t *testing.T) {
 	events := make([]string, 0, 3)
 	database := setupTaskSubmissionDatabase(t, false, &events)
 	_ = database
@@ -151,8 +152,8 @@ func TestExecuteTaskSubmissionRefundsWhenInsertFails(t *testing.T) {
 	assert.Nil(t, outcome)
 	require.NotNil(t, taskErr)
 	assert.Equal(t, "task_insert_failed", taskErr.Code)
-	assert.Equal(t, []string{"reserve", "insert", "refund"}, events)
-	assert.Equal(t, 1, billing.refunds)
+	assert.Equal(t, []string{"reserve", "insert"}, events)
+	assert.Zero(t, billing.refunds)
 	assert.False(t, c.Writer.Written())
 }
 
@@ -304,9 +305,12 @@ func TestExecuteTaskSubmissionHonorsRouteRetainResult(t *testing.T) {
 	}
 }
 
-func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing.T) {
-	events := make([]string, 0, 2)
-	setupTaskSubmissionDatabase(t, true, &events)
+func TestExecuteTaskSubmissionPersistsAcceptedTaskAfterClientCancellation(t *testing.T) {
+	events := make([]string, 0, 3)
+	database := setupTaskSubmissionDatabase(t, true, &events)
+	previousLogConsumeEnabled := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previousLogConsumeEnabled })
 	billing := &taskSubmissionTestBilling{events: &events}
 	c := taskSubmissionTestContext()
 	requestContext, cancel := context.WithCancel(c.Request.Context())
@@ -321,11 +325,13 @@ func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing
 		}, nil
 	})
 
-	assert.Nil(t, outcome)
-	require.NotNil(t, taskErr)
-	assert.Equal(t, "request_cancelled", taskErr.Code)
-	assert.Equal(t, []string{"refund"}, events)
-	assert.Equal(t, 1, billing.refunds)
+	require.Nil(t, taskErr)
+	require.NotNil(t, outcome)
+	assert.Equal(t, []string{"reserve", "insert", "settle"}, events)
+	assert.Zero(t, billing.refunds)
+	var count int64
+	require.NoError(t, database.Model(&model.Task{}).Where("task_id = ?", "task_public").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
 	assert.False(t, c.Writer.Written())
 }
 
@@ -642,6 +648,31 @@ func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "request_failed", Source: "system"}, events[0].Decision)
 	assert.Equal(t, http.StatusServiceUnavailable, events[0].Status)
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "local_rejection", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: http.StatusForbidden, LocalError: true, Message: "billing"}, 2), "local errors stop once the status rules do not force a retry")
+}
+
+func TestExecuteTaskSubmissionKeepsPrechargeWhenAcceptedTaskReserveFails(t *testing.T) {
+	events := []string{}
+	database := setupTaskSubmissionDatabase(t, true, &events)
+	previousLogConsumeEnabled := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previousLogConsumeEnabled })
+	billing := &taskSubmissionTestBilling{events: &events, reserveErr: errors.New("insufficient funds"), precharged: 100}
+	c := taskSubmissionTestContext()
+	info := taskSubmissionRelayInfo(billing)
+	outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+		return &relay.TaskSubmitResult{UpstreamTaskID: "accepted-upstream-id", Platform: "plugin", Quota: 600}, nil
+	})
+	require.Nil(t, outcome)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "task_billing_reserve_failed", taskErr.Code)
+	assert.Equal(t, []string{"reserve", "insert"}, events)
+	assert.Zero(t, billing.refunds)
+	var stored model.Task
+	require.NoError(t, database.Where("task_id = ?", "task_public").First(&stored).Error)
+	assert.Equal(t, billing.precharged, stored.Quota)
+	var count int64
+	require.NoError(t, database.Model(&model.Task{}).Where("task_id = ?", "task_public").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
 }
 
 func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {

@@ -33,3 +33,12 @@
 - 文件：`service/billing_session.go`、`service/billing_session_test.go`。
 - 失败测试先行：`TestRefundRetriesOnlyFailedFundingLeg` 模拟资金腿首次失败、令牌腿成功；确保第二次调用只重试失败资金腿，令牌额度不会再次增加。
 - 改法：分别维护钱包/订阅、令牌和订阅补预扣腿的完成状态，并用进行中标记防止并发重复退款；失败日志明确 userId、tokenId、金额和失败腿。成功腿重试时跳过。
+- 提交：`b309eeb12ad3`。
+
+## T1：上游接单后不退款并独立持久化任务
+
+- 文件：`controller/relay.go`、`controller/relay_task_plugin_test.go`。
+- 失败测试先行：`TestExecuteTaskSubmissionDoesNotRefundAcceptedTaskWhenInsertFails` 先将原有断言改为上游任务号已返回时不退款，修复前观察到仍调用退款。另有 `TestExecuteTaskSubmissionPersistsAcceptedTaskAfterClientCancellation` 与 `TestExecuteTaskSubmissionKeepsPrechargeWhenAcceptedTaskReserveFails` 覆盖断连及补预扣失败场景。
+- 改法：以非空上游任务号作为已受理屏障；已受理后忽略客户端取消对登记路径的中止，使用脱离客户端取消且有 15 秒超时的 context 写任务；补预扣或登记失败时保留预扣并记上游任务号、渠道、用户、金额。无上游任务号时保留既有失败退款行为。
+- 验证：`GOWORK=off go test -count=1 ./controller -run '^TestExecuteTaskSubmission'` 通过。
+- T1：`TestExecuteTaskSubmissionKeepsPrechargeWhenAcceptedTaskReserveFails` 增加实际预扣 100、目标金额 600 的数据库断言；修复前任务行错误地登记了 600。`controller/relay.go` 在补预扣失败时登记会话实际预扣额，防止后续轮询按 600 退款。全部任务提交目标测试通过。
