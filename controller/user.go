@@ -244,6 +244,11 @@ func Register(c *gin.Context) {
 			common.ApiErrorT(c, "Email verification is enabled, please enter email address and verification code")
 			return
 		}
+		user.Email, err = service.ValidateAccountEmail(user.Email)
+		if err != nil {
+			common.ApiErrorT(c, err.Error())
+			return
+		}
 		if !common.VerifyCodeWithKey(user.Email, user.VerificationCode, common.EmailVerificationPurpose) {
 			common.ApiErrorT(c, "Verification code is incorrect or has expired")
 			return
