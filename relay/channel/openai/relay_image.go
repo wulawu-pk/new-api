@@ -198,6 +198,7 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 // followed by the verbatim "data:" payload, mirroring helper.ResponseChunkData.
 func writeOpenaiImageStreamChunk(c *gin.Context, data []byte) error {
 	data = publicEnvelope(data)
+	data = publicStreamError(c, data)
 	var payload struct {
 		Type string `json:"type"`
 	}

@@ -799,7 +799,7 @@ func SanitizeResponsesCompactionResponse(payload []byte, audit *relaycommon.Resp
 	return sanitizeResponseRoot(payload, "compact", nil, audit)
 }
 func SanitizeResponsesEvent(payload []byte, echo *ResponsesEchoFields, audit *relaycommon.ResponsesSanitizeAudit) []byte {
-	return sanitizeResponseRoot(payload, "event", echo, audit)
+	return publicStreamError(nil, sanitizeResponseRoot(payload, "event", echo, audit))
 }
 
 func sanitizeResponseRoot(payload []byte, kind string, echo *ResponsesEchoFields, audit *relaycommon.ResponsesSanitizeAudit) []byte {

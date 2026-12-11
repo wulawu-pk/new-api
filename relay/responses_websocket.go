@@ -498,7 +498,8 @@ func (s *responsesWSSession) forwardCallEvents(c *gin.Context, state *responsesW
 					if publicRejection.Error == nil {
 						// An error frame without an error object still describes the
 						// rejected request; keep the client-facing type stable.
-						publicRejection.Error = &types.OpenAIError{Type: "invalid_request_error", Message: event.Message, Code: event.Code}
+						kind := gjson.GetBytes(incoming.body, "code").String()
+						publicRejection.Error = &types.OpenAIError{Type: kind, Message: gjson.GetBytes(incoming.body, "message").String(), Code: kind}
 					}
 					rejected := types.WithOpenAIError(*publicRejection.Error, publicRejection.Status, types.ErrOptionWithSkipRetry())
 					if rejected.StatusCode < 400 || rejected.StatusCode > 599 {

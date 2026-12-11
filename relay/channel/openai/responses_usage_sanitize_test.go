@@ -722,7 +722,7 @@ func TestResponseNestedBoundaries(t *testing.T) {
 	for _, tc := range []struct{ kind, raw, want string }{
 		{"response", `{"error":null,"incomplete_details":null,"usage":null,"output":{}}`, `{"error":null,"incomplete_details":null,"usage":null}`}, {"response", `{"error":[],"usage":0,"incomplete_details":"x","output":[{}]}`, `{"output":[]}`}, {"response", `{"id":"first","id":"second","output":[{"type":"message","content":[{"type":"future"}]}]}`, `{"id":"first","output":[{"type":"message","content":[]}]}`},
 		{"event", `{"type":"response.output_item.done","item":{"type":"future"}}`, ``}, {"event", `{"type":"response.output_item.done","item":{"type":"message","phase":"final"}}`, `{"type":"response.output_item.done","item":{"type":"message"}}`}, {"event", `{"type":"response.content_part.done","part":{"type":"output_text","text":"ok","annotations":[{"type":"url_citation","private":false}],"logprobs":[{"logprob":-1e2,"top_logprobs":[{"token":"a","private":0}]}]}}`, `{"type":"response.content_part.done","part":{"type":"output_text","text":"ok","annotations":[{"type":"url_citation"}],"logprobs":[{"logprob":-1e2,"top_logprobs":[{"token":"a"}]}]}}`},
-		{"event", `{"type":"error","error":{"type":"bad","code":"c","message":"m","private":1},"delta":"x"}`, `{"type":"error","error":{"type":"bad","code":"c","message":"m"}}`},
+		{"event", `{"type":"error","error":{"type":"bad","code":"c","message":"m","private":1},"delta":"x"}`, `{"error":{"code":"api_error","message":"The service is temporarily unavailable. Please try again later","type":"api_error"},"type":"error"}`},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			a := relaycommon.NewResponsesSanitizeAudit()

@@ -189,7 +189,7 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 
 				client := helper.PublicResponseModel(message, "session.model", info.OriginModelName)
 				client = helper.PublicResponseModel(client, "response.model", info.OriginModelName)
-				err = helper.WssString(c, clientConn, string(publicEnvelope(client)))
+				err = helper.WssString(c, clientConn, string(publicStreamError(c, publicEnvelope(client))))
 				if err != nil {
 					errChan <- fmt.Errorf("error writing to client: %v", err)
 					return

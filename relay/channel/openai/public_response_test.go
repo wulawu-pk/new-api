@@ -10,6 +10,18 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestResponsesEventsMaskPrivateErrors(t *testing.T) {
+	for _, frame := range []string{
+		`{"type":"error","code":"private-route","message":"private-route","param":"private-route"}`,
+		`{"type":"error","error":{"message":"private-route","code":"private-route","type":"private-route"}}`,
+		`{"type":"response.failed","response":{"id":"resp_1","error":{"message":"private-route","code":"private-route"}}}`,
+	} {
+		wire := string(SanitizeResponsesEvent([]byte(frame), nil, nil))
+		require.NotContains(t, wire, "private-route")
+		require.Contains(t, wire, `"message"`)
+	}
+}
+
 func TestSuccessHandlersRemoveProviderFields(t *testing.T) {
 	for _, tc := range []struct{ name, payload, path string }{
 		{"chat", `"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1}`, "choices.0.message.content"},

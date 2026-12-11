@@ -25,6 +25,9 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	}
 
 	chat := isCompatibleChat(info)
+	if clean := publicStreamError(c, []byte(data)); string(clean) != data {
+		return helper.StringData(c, string(clean))
+	}
 	data = string(publicEnvelope(helper.PublicResponseModel([]byte(data), "model", info.OriginModelName)))
 	if !forceFormat && !thinkToContent {
 		if chat {

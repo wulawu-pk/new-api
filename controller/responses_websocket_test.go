@@ -517,6 +517,22 @@ func responsesExpectedClientFrame(t *testing.T, event string) string {
 	require.NoError(t, common.UnmarshalJsonStr(event, &value))
 	if response, ok := value["response"].(map[string]any); ok {
 		response["max_output_tokens"] = float64(1)
+		if response["error"] != nil {
+			response["error"] = map[string]any{"code": "api_error", "message": i18n.Translate("", i18n.MsgRelayUpstreamUnavailable)}
+		}
+	}
+	if value["type"] == "error" {
+		kind, key := "api_error", i18n.MsgRelayUpstreamUnavailable
+		if value["status"] == float64(400) {
+			kind, key = "invalid_request_error", i18n.MsgRelayUpstreamInvalidRequest
+		}
+		msg := i18n.Translate("", key)
+		if value["error"] != nil {
+			value["error"] = map[string]any{"code": kind, "type": kind, "message": msg}
+		} else {
+			value["code"], value["message"] = kind, msg
+			delete(value, "param")
+		}
 	}
 	data, err := common.Marshal(value)
 	require.NoError(t, err)
@@ -856,9 +872,9 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 		name, upstream, wantType, wantMessage string
 		status                                int
 	}{
-		{name: "structured error", upstream: `{"type":"error","response_id":"rejected","status":400,"error":{"type":"invalid_request_error","code":"invalid_input","message":"Invalid input"}}`, status: http.StatusBadRequest, wantType: "invalid_request_error", wantMessage: "Invalid input"},
+		{name: "structured error", upstream: `{"type":"error","response_id":"rejected","status":400,"error":{"type":"invalid_request_error","code":"invalid_input","message":"Invalid input"}}`, status: http.StatusBadRequest, wantType: "invalid_request_error", wantMessage: i18n.MsgRelayUpstreamInvalidRequest},
 		// A frame without an error object is still reported as a request error.
-		{name: "bare error", upstream: `{"type":"error","status":500,"message":"upstream rejected"}`, status: http.StatusInternalServerError, wantType: "invalid_request_error", wantMessage: "upstream rejected"},
+		{name: "bare error", upstream: `{"type":"error","status":500,"message":"upstream rejected"}`, status: http.StatusInternalServerError, wantType: "api_error", wantMessage: i18n.MsgRelayUpstreamUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preConsumed := make(chan int, 1)
@@ -896,7 +912,7 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 			assert.Equal(t, float64(tc.status), rejection["status"])
 			rejectionError, _ := rejection["error"].(map[string]any)
 			assert.Equal(t, tc.wantType, rejectionError["type"])
-			assert.Equal(t, tc.wantMessage, rejectionError["message"])
+			assert.Equal(t, i18n.Translate("", tc.wantMessage), rejectionError["message"])
 			assert.Equal(t, 2000, <-preConsumed, "the rejected request reserved quota before contacting upstream")
 			deadline := time.NewTimer(3 * time.Second)
 			defer deadline.Stop()
@@ -1151,7 +1167,7 @@ func TestResponsesWebSocketAmbiguousControlErrorClosesAndSettlesOnce(t *testing.
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","response_id":"active"}`)))
 	body, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 	require.NoError(t, err)
-	assert.JSONEq(t, terminal, string(body))
+	assert.JSONEq(t, responsesExpectedClientFrame(t, terminal), string(body))
 	_, _, err = fixture.client.ReadMessage()
 	// A dropped socket would read as a synthetic 1006; 1011 is the gateway's frame.
 	var closeErr *websocket.CloseError
@@ -1416,7 +1432,7 @@ func TestResponsesWebSocketForwardsErrorForOtherResponseWithoutEndingRequest(t *
 	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	stray, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 	require.NoError(t, err)
-	assert.JSONEq(t, strayError, string(stray))
+	assert.JSONEq(t, responsesExpectedClientFrame(t, strayError), string(stray))
 	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000})

@@ -116,7 +116,10 @@ func PublicUpstreamError(c *gin.Context, err *types.NewAPIError) *types.NewAPIEr
 	if !IsUpstreamError(err) {
 		return err
 	}
-	model := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
+	var model string
+	if c != nil {
+		model = common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
+	}
 	original := err.Error()
 	status := err.StatusCode
 	var message, kind string
@@ -131,8 +134,8 @@ func PublicUpstreamError(c *gin.Context, err *types.NewAPIError) *types.NewAPIEr
 		status, message, kind = http.StatusGatewayTimeout, i18n.T(c, i18n.MsgRelayUpstreamTimeout), "api_error"
 	case status >= 400 && status < 500:
 		kind = "invalid_request_error"
-		gemini := err.GetErrorType() == types.ErrorTypeGeminiError || common.GetContextKeyInt(c, constant.ContextKeyChannelType) == constant.ChannelTypeGemini ||
-			(c.Request != nil && c.Request.URL != nil && strings.HasPrefix(c.Request.URL.Path, "/v1beta/models/"))
+		gemini := err.GetErrorType() == types.ErrorTypeGeminiError || (c != nil && (common.GetContextKeyInt(c, constant.ContextKeyChannelType) == constant.ChannelTypeGemini ||
+			(c.Request != nil && c.Request.URL != nil && strings.HasPrefix(c.Request.URL.Path, "/v1beta/models/"))))
 		if gemini || err.GetErrorCode() == "gemini_upstream_error" || IsViolationFeeCode(err.GetErrorCode()) {
 			message = i18n.T(c, i18n.MsgRelayUpstreamInvalidRequest)
 		} else if text, ok := scrubUpstreamText(original); ok {

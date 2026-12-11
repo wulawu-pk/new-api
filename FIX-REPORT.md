@@ -61,3 +61,10 @@
 
 - `relay/channel/openai/` 中的 Chat、Embeddings、图片、JSON 转录和 Realtime 出口通过 `public_response.go` 删除已知供应商、用量和成本扩展字段。只清理响应根对象，保留客户内容和原始计费用量。
 - `public_response_test.go` 的 `TestSuccessHandlersRemoveProviderFields` 先在 Chat、图片、转录三个处理器读到 `provider`，修复后同时断言三个私有字段消失且业务内容保留。`GOWORK=off go test -count=1 ./relay/channel/openai/...` 通过。
+- 提交：`e385ec39aff6`。
+
+## LEAK-03：流内错误脱敏
+
+- `relay/channel/openai/stream_error.go` 复用 `service/upstream_error_mask.go` 生成中性错误。Chat、图片、Realtime 和 Responses（含 WebSocket）在写客户帧前清理错误详情。原始诊断留在流状态。
+- `TestResponsesEventsMaskPrivateErrors` 及 `TestOpenaiImageStreamHandlerRecordsUpstreamErrorEvent` 修复前分别暴露内部路由和连接 ID。修复后另验证 `TestResponsesWSRejectionDropsUpstreamMetadata`、严格字段投影和普通流帧零分配。`GOWORK=off go test -count=1 ./relay/channel/openai ./relay` 通过。
+- LEAK-03：跨包全量回归发现 Responses WebSocket 400 事件错误分类为 5xx，旧集成断言还要求原样回显上游错误。流式错误沿用 HTTP 公开状态分类，缺少错误对象时也沿用公开类型；`controller/responses_websocket_test.go` 验证脱敏消息、调用计费、退款与连接行为。`GOWORK=off go test -count=1 ./relay ./relay/channel/openai ./controller -run 'TestResponses(WebSocket|StreamOutcomes|WSRejection|EventsMask)'` 通过。

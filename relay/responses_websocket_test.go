@@ -26,6 +26,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 // normalizeResponsesWSTestMessage runs the read-loop envelope parse followed by
@@ -600,7 +601,8 @@ func TestResponsesWSRejectionDropsUpstreamMetadata(t *testing.T) {
 	require.NotContains(t, apiErr.Error(), "secret")
 	payload, buildErr := buildResponsesWSErrorPayload("e", "s", apiErr)
 	require.NoError(t, buildErr)
-	require.Contains(t, string(payload), "boom")
+	require.NotContains(t, string(payload), "boom")
+	require.NotEmpty(t, gjson.GetBytes(payload, "error.message").String())
 	require.NotContains(t, string(payload), "secret")
 }
 
