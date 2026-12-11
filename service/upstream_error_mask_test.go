@@ -80,6 +80,18 @@ func TestPublicUpstreamErrorHidesUpstreamDetails(t *testing.T) {
 	}
 }
 
+func TestPublicBadRequestMasksShortInternalNames(t *testing.T) {
+	c := maskTestContext(t)
+	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, `{"gpt-6.1-sol":"r7"}`)
+	common.SetContextKey(c, constant.ContextKeyChannelName, "mx")
+	for _, message := range []string{"Unsupported model r7 for this endpoint", "Request rejected by mx", "Unsupported model cld-pool-7 for this endpoint"} {
+		raw := upstreamOpenAIError(400, message, "invalid_request_error", "invalid_model")
+		public := PublicUpstreamError(c, raw)
+		require.Equal(t, i18n.T(c, i18n.MsgRelayUpstreamInvalidRequest), public.Error())
+		require.Equal(t, message, raw.Error())
+	}
+}
+
 func TestPublicUpstreamErrorKeepsUsefulRequestErrors(t *testing.T) {
 	c := maskTestContext(t)
 	for _, message := range []string{

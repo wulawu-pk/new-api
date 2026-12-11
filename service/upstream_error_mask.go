@@ -58,12 +58,14 @@ func IsUpstreamError(err *types.NewAPIError) bool {
 }
 
 var (
-	upstreamURLPattern       = regexp.MustCompile(`(?i)\b(?:https?|wss?)://\S+`)
-	upstreamEmailPattern     = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
-	upstreamRequestIDPattern = regexp.MustCompile(`(?i)\s*\((?:request|req|trace)[ _-]?id:?[^)]*\)`)
-	upstreamLongIDPattern    = regexp.MustCompile(`\b[A-Za-z0-9_-]{24,}\b`)
-	upstreamHTMLPattern      = regexp.MustCompile(`(?i)<\s*(?:html|!doctype|head|body|title)\b`)
-	upstreamSpacePattern     = regexp.MustCompile(`\s{2,}`)
+	upstreamURLPattern         = regexp.MustCompile(`(?i)\b(?:https?|wss?)://\S+`)
+	upstreamEmailPattern       = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+	upstreamRequestIDPattern   = regexp.MustCompile(`(?i)\s*\((?:request|req|trace)[ _-]?id:?[^)]*\)`)
+	upstreamLongIDPattern      = regexp.MustCompile(`\b[A-Za-z0-9_-]{24,}\b`)
+	upstreamHTMLPattern        = regexp.MustCompile(`(?i)<\s*(?:html|!doctype|head|body|title)\b`)
+	upstreamSpacePattern       = regexp.MustCompile(`\s{2,}`)
+	publicParameterLimit       = regexp.MustCompile(`^(?:max_tokens|max_completion_tokens|max_output_tokens|temperature|top_p) must be (?:less than or equal to|greater than or equal to|less than|greater than) [0-9]+(?:\.[0-9]+)?\.?$`)
+	publicUnsupportedParameter = regexp.MustCompile(`^Unsupported parameter: (?:temperature|top_p|stop|seed|logprobs|top_logprobs|max_tokens|max_completion_tokens|reasoning_effort)\.(?: See)?$`)
 )
 
 // upstreamIdentityWords mark a message that talks about how the upstream is
@@ -95,7 +97,16 @@ func scrubUpstreamText(message string) (string, bool) {
 			return "", false
 		}
 	}
-	return text, true
+	// Only fixed protocol diagnostics and numeric bounds are safe to echo.
+	// Free-form substitutions can contain short, unconfigured routing names.
+	switch text {
+	case "This model is not supported on the Chat Completions endpoint", "Request body must be valid UTF-8 JSON. Send UTF-8 encoded bytes.":
+		return text, true
+	}
+	if publicParameterLimit.MatchString(text) || publicUnsupportedParameter.MatchString(text) {
+		return text, true
+	}
+	return "", false
 }
 
 func isModelNotFoundText(message string) bool {

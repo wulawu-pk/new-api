@@ -68,3 +68,9 @@
 - `relay/channel/openai/stream_error.go` 复用 `service/upstream_error_mask.go` 生成中性错误。Chat、图片、Realtime 和 Responses（含 WebSocket）在写客户帧前清理错误详情。原始诊断留在流状态。
 - `TestResponsesEventsMaskPrivateErrors` 及 `TestOpenaiImageStreamHandlerRecordsUpstreamErrorEvent` 修复前分别暴露内部路由和连接 ID。修复后另验证 `TestResponsesWSRejectionDropsUpstreamMetadata`、严格字段投影和普通流帧零分配。`GOWORK=off go test -count=1 ./relay/channel/openai ./relay` 通过。
 - LEAK-03：跨包全量回归发现 Responses WebSocket 400 事件错误分类为 5xx，旧集成断言还要求原样回显上游错误。流式错误沿用 HTTP 公开状态分类，缺少错误对象时也沿用公开类型；`controller/responses_websocket_test.go` 验证脱敏消息、调用计费、退款与连接行为。`GOWORK=off go test -count=1 ./relay ./relay/channel/openai ./controller -run 'TestResponses(WebSocket|StreamOutcomes|WSRejection|EventsMask)'` 通过。
+- 提交：`c5e4509694a1`。
+
+## LEAK-04：HTTP 客户端错误中的短内部名称
+
+- `service/upstream_error_mask.go` 对自由格式的上游参数错误整体掩码，仅放行固定的公开协议诊断、已知公开参数和数值限制。
+- `service/upstream_error_mask_test.go` 的 `TestPublicBadRequestMasksShortInternalNames` 修复前原样输出 `r7`，修复后还验证短渠道名、未配置的上游名和原始诊断。`GOWORK=off go test -count=1 ./service/...` 通过。
