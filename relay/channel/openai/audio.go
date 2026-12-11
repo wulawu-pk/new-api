@@ -122,7 +122,12 @@ func OpenaiSTTHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 		return types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError), nil
 	}
 	// 写入新的 response body
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	client := responseBody
+	switch responseFormat {
+	case "", "json", "verbose_json", "diarized_json":
+		client = publicEnvelope(responseBody)
+	}
+	service.IOCopyBytesGracefully(c, resp, client)
 
 	var responseData struct {
 		Usage *dto.Usage `json:"usage"`

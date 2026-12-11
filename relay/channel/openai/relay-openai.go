@@ -25,7 +25,7 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	}
 
 	chat := isCompatibleChat(info)
-	data = string(helper.PublicResponseModel([]byte(data), "model", info.OriginModelName))
+	data = string(publicEnvelope(helper.PublicResponseModel([]byte(data), "model", info.OriginModelName)))
 	if !forceFormat && !thinkToContent {
 		if chat {
 			data = string(cleanChatBody(c, cleanChatChoices(c, common.StringToByteSlice(data))))
@@ -358,6 +358,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 			}
 		}
 		responseBody = helper.NormalizeChatCompletion(responseBody)
+		responseBody = publicEnvelope(responseBody)
 	case types.RelayFormatClaude:
 		convertResult, err := service.ConvertResponse(c, info, types.RelayFormatClaude, &simpleResponse)
 		if err != nil {

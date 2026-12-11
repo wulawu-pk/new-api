@@ -55,3 +55,9 @@
 
 - `relay/helper/response_model.go`、OpenAI 和 Claude 响应处理器以及 Responses WebSocket 出口在生成客户响应时使用请求模型名。上游模型仍供管理员审计与计费使用。
 - `relay/response_model_test.go` 的 `TestResponseModelHandlersCaptureBeforeConversion` 在 Chat、Responses、Claude 的普通响应和流式响应中均先观察到内部名称；修复后六条路径与原有用量、模型审计断言均通过。
+- 提交：`126a00aaf142`。
+
+## LEAK-02：供应商及成本字段
+
+- `relay/channel/openai/` 中的 Chat、Embeddings、图片、JSON 转录和 Realtime 出口通过 `public_response.go` 删除已知供应商、用量和成本扩展字段。只清理响应根对象，保留客户内容和原始计费用量。
+- `public_response_test.go` 的 `TestSuccessHandlersRemoveProviderFields` 先在 Chat、图片、转录三个处理器读到 `provider`，修复后同时断言三个私有字段消失且业务内容保留。`GOWORK=off go test -count=1 ./relay/channel/openai/...` 通过。
