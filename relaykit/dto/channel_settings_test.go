@@ -10,6 +10,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestChannelOtherSettingsClaudeToolIDRewriteJSON(t *testing.T) {
+	var settings ChannelOtherSettings
+	require.NoError(t, json.Unmarshal([]byte(`{"claude_tool_id_rewrite":true}`), &settings))
+	assert.True(t, settings.ClaudeToolIDRewrite)
+
+	encoded, err := json.Marshal(settings)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"claude_tool_id_rewrite":true`)
+	assert.False(t, ChannelOtherSettings{}.ClaudeToolIDRewrite)
+}
+
 func TestAdvancedCustomValidateResponsesToChatConverterPath(t *testing.T) {
 	valid := &AdvancedCustomConfig{
 		Routes: []AdvancedCustomRoute{

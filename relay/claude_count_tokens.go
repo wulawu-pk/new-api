@@ -65,12 +65,15 @@ func ClaudeCountTokensHelper(c *gin.Context, info *relaycommon.RelayInfo) *types
 	if err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
-	// Forward the client's body unchanged apart from the (possibly mapped)
-	// model name, as the upstream counts exactly what it is given.
+	// Forward the client's body, applying only the configured model mapping and
+	// optional Claude tool-ID compatibility rewrite.
 	if info.IsModelMapped {
 		if body, err = sjson.SetBytes(body, "model", info.UpstreamModelName); err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
+	}
+	if info.ChannelOtherSettings.ClaudeToolIDRewrite {
+		body = claude.RewriteClaudeToolIDs(body)
 	}
 
 	requestURL, err := countTokensURL(info)

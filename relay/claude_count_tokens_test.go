@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -116,6 +117,17 @@ func TestClaudeCountTokensForwardsToTheChannelEndpoint(t *testing.T) {
 	assert.Equal(t, "claude-code-20250219,interleaved-thinking-2025-05-14", call.beta)
 	assert.Equal(t, "application/json", call.contentType)
 	assert.Equal(t, "application/json", call.accept)
+}
+
+func TestClaudeCountTokensRewritesToolIDsWhenEnabled(t *testing.T) {
+	body := `{"model":"claude-opus-5-5","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"call_count"}]}]}`
+	upstream, call := serveCountTokensUpstream(t, http.StatusOK, `{"input_tokens":1}`)
+	c, _ := newCountTokensTestContext(t, "/v1/messages/count_tokens", body, upstream.URL, constant.ChannelTypeAnthropic)
+	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{ClaudeToolIDRewrite: true})
+
+	require.Nil(t, runCountTokensHelper(t, c))
+	require.True(t, call.called)
+	assert.Contains(t, call.body, `"id":"toolu_count"`)
 }
 
 func TestClaudeCountTokensKeepsTheBetaQuery(t *testing.T) {
