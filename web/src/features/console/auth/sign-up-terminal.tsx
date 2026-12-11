@@ -54,6 +54,7 @@ import {
 } from './components/auth-parts'
 import { SignupOfferNotice } from './components/signup-offer-notice'
 import { useAuthMotion } from './hooks/use-auth-motion'
+import { emailRejectionMessage } from './lib/email-rejection'
 import {
   planFromSearch,
   readPendingPlan,
@@ -108,9 +109,21 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
   const encrypt = status?.password_login_encryption_enabled === true
   const redirectTo = plan ? '/keys' : props.search.redirect
 
+  // A refused address (temporary mailbox, domain policy) is the email
+  // field's problem, so say it there instead of in a passing toast.
+  function showEmailRejection(response: unknown): boolean {
+    const reason = emailRejectionMessage(response)
+    if (!reason) return false
+    setErrors((e) => ({ ...e, account: reason }))
+    motion.fail()
+    document.querySelector<HTMLElement>('#auth-user')?.focus()
+    return true
+  }
+
   const verification = useEmailVerification({
     turnstileToken: turnstile.turnstileToken,
     validateTurnstile: turnstile.validateTurnstile,
+    onRejected: showEmailRejection,
   })
 
   const refreshTurnstile = () => {
@@ -232,6 +245,7 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
       }
       await motion.settle()
       if (!res.success) {
+        if (showEmailRejection(res)) return
         motion.fail()
         handleServerError(createServerError(res, t('Failed to create account')))
         return

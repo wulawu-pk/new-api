@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import * as authApi from '@/features/auth/api'
 import { api } from '@/lib/api'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 import { renderConsole } from '../../__tests__/render-console'
@@ -183,5 +184,67 @@ describe('terminal sign-up: where it lands', () => {
     const { router } = await signUp({ plan: 'gpt-pro', redirect: '/wallet' })
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/keys'))
+  })
+})
+
+describe('terminal sign-up: temporary email', () => {
+  const DISPOSABLE =
+    'Temporary email addresses are not supported. Please use a regular email address.'
+
+  function renderEmailSignUp() {
+    stubReducedMotion()
+    const view = renderConsole(<SignUpTerminal search={{}} />, '/sign-up')
+    view.queryClient.setQueryData(STATUS_QUERY_KEY, {
+      email_verification: true,
+    })
+    return view
+  }
+
+  it('marks the email field when sending the code is refused', async () => {
+    vi.mocked(authApi.sendEmailVerification).mockResolvedValue({
+      success: false,
+      message: DISPOSABLE,
+      code: 'EMAIL_DISPOSABLE_REJECTED',
+    } as never)
+    const user = userEvent.setup()
+    renderEmailSignUp()
+
+    await user.type(await screen.findByLabelText('Email'), 'a@euploading.com')
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText(DISPOSABLE)).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+    expect(screen.getByLabelText('Email')).toHaveFocus()
+    // No countdown: the visitor can send again right after fixing the email.
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+
+    await user.type(screen.getByLabelText('Email'), 'x')
+    expect(screen.queryByText(DISPOSABLE)).not.toBeInTheDocument()
+  })
+
+  it('marks the email field when registration is refused', async () => {
+    vi.mocked(authApi.register).mockResolvedValue({
+      success: false,
+      message: DISPOSABLE,
+      message_key: DISPOSABLE,
+    } as never)
+    const user = userEvent.setup()
+    renderEmailSignUp()
+
+    await user.type(await screen.findByLabelText('Email'), 'a@euploading.com')
+    await user.type(screen.getByLabelText('Password'), 'secret-pass')
+    await user.type(screen.getByLabelText('Email verification code'), '123456')
+    await user.click(screen.getByRole('button', { name: 'Sign up' }))
+
+    expect(await screen.findByText(DISPOSABLE)).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+    expect(authApi.register).toHaveBeenCalledTimes(1)
+    expect(authApi.login).not.toHaveBeenCalled()
   })
 })

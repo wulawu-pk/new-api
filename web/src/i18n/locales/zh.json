@@ -4564,6 +4564,7 @@
     "This device does not support Passkey": "此设备不支持 Passkey",
     "This device does not support Passkey verification.": "此设备不支持 Passkey 验证。",
     "This email address is already in use.": "此邮箱地址已被使用。",
+    "Temporary email addresses are not supported. Please use a regular email address.": "暂不支持临时邮箱，请换用常用邮箱。",
     "This email address is not allowed by the administrator's email policy.": "此邮箱地址不符合管理员设置的邮箱规则。",
     "This expression cannot be adjusted automatically. Keep the source price or edit it manually.": "此表达式无法自动换算，请保持来源价格或手动编辑。",
     "This expression cannot be edited visually without losing information.": "此表达式无法无损转换为可视化编辑。",

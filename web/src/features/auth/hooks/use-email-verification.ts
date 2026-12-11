@@ -31,6 +31,11 @@ import { EMAIL_VERIFICATION_COUNTDOWN } from '../constants'
 interface UseEmailVerificationOptions {
   turnstileToken?: string
   validateTurnstile?: () => boolean
+  /**
+   * Gets a refused response first; return true when the caller has shown
+   * the reason itself (for example on the email field) to skip the toast.
+   */
+  onRejected?: (response: unknown) => boolean
 }
 
 /**
@@ -66,6 +71,7 @@ export function useEmailVerification(options?: UseEmailVerificationOptions) {
         toast.success(i18next.t('Verification email sent'))
         return true
       }
+      if (options?.onRejected?.(res)) return false
       handleServerError(
         createServerError(res, i18next.t('Failed to send verification email'))
       )

@@ -26,6 +26,14 @@ import {
 } from './server-error-message'
 
 describe('server error message mapping', () => {
+  test('maps a refused temporary email to its own message', () => {
+    expect(
+      getServerErrorMessageKey({ code: 'EMAIL_DISPOSABLE_REJECTED' })
+    ).toBe(
+      'Temporary email addresses are not supported. Please use a regular email address.'
+    )
+  })
+
   test('maps the active-session limit to recovery instructions', () => {
     const message = getServerErrorMessageKey({ code: 'AUTH_SESSION_LIMIT' })
 

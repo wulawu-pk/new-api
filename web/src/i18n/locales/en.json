@@ -4564,6 +4564,7 @@
     "This device does not support Passkey": "This device does not support Passkey",
     "This device does not support Passkey verification.": "This device does not support Passkey verification.",
     "This email address is already in use.": "This email address is already in use.",
+    "Temporary email addresses are not supported. Please use a regular email address.": "Temporary email addresses are not supported. Please use a regular email address.",
     "This email address is not allowed by the administrator's email policy.": "This email address is not allowed by the administrator's email policy.",
     "This expression cannot be adjusted automatically. Keep the source price or edit it manually.": "This expression cannot be adjusted automatically. Keep the source price or edit it manually.",
     "This expression cannot be edited visually without losing information.": "This expression cannot be edited visually without losing information.",
