@@ -26,3 +26,10 @@
 - 文件：`service/billing_session.go`、`service/billing_session_test.go`。
 - 失败测试先行：`TestSettleRetriesFailedTokenLegWithoutRepeatingFunding` 注入令牌更新失败；修复前第二次结算被整体 settled 状态跳过，余额未补扣。
 - 改法：资金腿失败记录 userId、tokenId、金额及 leg 后返回；令牌腿失败不标记 settled，保留 fundingSettled，使重试仅执行未完成的令牌腿。成功后才更新订阅日志差额。
+- 提交：`5ee5f5f06db2`。
+
+## BILL-01：退款按资金腿记录完成并支持重试
+
+- 文件：`service/billing_session.go`、`service/billing_session_test.go`。
+- 失败测试先行：`TestRefundRetriesOnlyFailedFundingLeg` 模拟资金腿首次失败、令牌腿成功；确保第二次调用只重试失败资金腿，令牌额度不会再次增加。
+- 改法：分别维护钱包/订阅、令牌和订阅补预扣腿的完成状态，并用进行中标记防止并发重复退款；失败日志明确 userId、tokenId、金额和失败腿。成功腿重试时跳过。

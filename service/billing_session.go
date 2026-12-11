@@ -30,13 +30,16 @@ import (
 type BillingSession struct {
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
-	preConsumedQuota int    // 实际预扣额度（信任用户可能为 0）
-	tokenConsumed    int    // 令牌额度实际扣减量
-	extraReserved    int    // 发送前补充预扣的额度（订阅退款时需要单独回滚）
-	trusted          bool   // 是否命中信任额度旁路
-	fundingSettled   bool   // funding.Settle 已成功，资金来源已提交
-	settled          bool   // Settle 全部完成（资金 + 令牌）
-	refunded         bool   // Refund 已调用
+	preConsumedQuota int  // 实际预扣额度（信任用户可能为 0）
+	tokenConsumed    int  // 令牌额度实际扣减量
+	extraReserved    int  // 发送前补充预扣的额度（订阅退款时需要单独回滚）
+	trusted          bool // 是否命中信任额度旁路
+	fundingSettled   bool // funding.Settle 已成功，资金来源已提交
+	settled          bool // Settle 全部完成（资金 + 令牌）
+	fundingRefunded  bool
+	tokenRefunded    bool
+	extraRefunded    bool
+	refundInProgress bool
 	lang             string // 请求声明的语言，为空表示未声明
 	mu               sync.Mutex
 }
@@ -86,47 +89,64 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	return nil
 }
 
-// Refund 退还所有预扣费，幂等安全，异步执行。
+// Refund 退还所有预扣费，按资金腿分别记录完成状态，异步执行。
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
-	if s.settled || s.refunded || !s.needsRefundLocked() {
+	if s.settled || s.refundInProgress || !s.needsRefundLocked() {
 		s.mu.Unlock()
 		return
 	}
-	s.refunded = true
-	s.mu.Unlock()
-
-	logger.LogInfo(c, common.LogText("user %d request failed, refunding the pre-consumed quota (token_quota=%s, funding=%s)",
-		s.relayInfo.UserId,
-		logger.FormatQuota(s.tokenConsumed),
-		s.funding.Source(),
-	))
-
-	// 复制需要的值到闭包中
+	s.refundInProgress = true
 	tokenId := s.relayInfo.TokenId
 	tokenKey := s.relayInfo.TokenKey
+	userId := s.relayInfo.UserId
 	isPlayground := s.relayInfo.IsPlayground
 	tokenConsumed := s.tokenConsumed
 	extraReserved := s.extraReserved
 	subscriptionId := s.relayInfo.SubscriptionId
 	funding := s.funding
+	fundingDone := s.fundingRefunded
+	tokenDone := s.tokenRefunded
+	extraDone := s.extraRefunded
+	s.mu.Unlock()
+
+	logger.LogInfo(c, common.LogText("user %d request failed, refunding pre-consumed quota (token_quota=%s, funding=%s)",
+		userId, logger.FormatQuota(tokenConsumed), funding.Source()))
 
 	gopool.Go(func() {
-		// 1) 退还资金来源
-		if err := funding.Refund(); err != nil {
-			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))
+		if !fundingDone {
+			if err := funding.Refund(); err != nil {
+				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=funding): %s",
+					userId, tokenId, s.preConsumedQuota, err.Error()))
+			} else {
+				s.mu.Lock()
+				s.fundingRefunded = true
+				s.mu.Unlock()
+			}
 		}
-		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
+		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 && !extraDone {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
-				common.SysLog(common.LogText("error refunding subscription extra reserved quota: %s", err.Error()))
+				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=subscription_extra): %s",
+					userId, tokenId, extraReserved, err.Error()))
+			} else {
+				s.mu.Lock()
+				s.extraRefunded = true
+				s.mu.Unlock()
 			}
 		}
-		// 2) 退还令牌额度
-		if tokenConsumed > 0 && !isPlayground {
+		if tokenConsumed > 0 && !isPlayground && !tokenDone {
 			if err := model.IncreaseTokenQuota(tokenId, tokenKey, tokenConsumed); err != nil {
-				common.SysLog(common.LogText("error refunding token quota: %s", err.Error()))
+				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=token): %s",
+					userId, tokenId, tokenConsumed, err.Error()))
+			} else {
+				s.mu.Lock()
+				s.tokenRefunded = true
+				s.mu.Unlock()
 			}
 		}
+		s.mu.Lock()
+		s.refundInProgress = false
+		s.mu.Unlock()
 	})
 }
 
@@ -138,15 +158,20 @@ func (s *BillingSession) NeedsRefund() bool {
 }
 
 func (s *BillingSession) needsRefundLocked() bool {
-	if s.settled || s.refunded || s.fundingSettled {
-		// fundingSettled 时资金来源已提交结算，不能再退预扣费
+	if s.settled || s.fundingSettled {
 		return false
 	}
-	if s.tokenConsumed > 0 {
+	needsFundingRefund := s.tokenConsumed > 0
+	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.preConsumed > 0 {
+		needsFundingRefund = true
+	}
+	if needsFundingRefund && !s.fundingRefunded {
 		return true
 	}
-	// 订阅可能在 tokenConsumed=0 时仍预扣了额度
-	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.preConsumed > 0 {
+	if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground && !s.tokenRefunded {
+		return true
+	}
+	if s.extraReserved > 0 && s.funding.Source() == BillingSourceSubscription && !s.extraRefunded {
 		return true
 	}
 	return false
@@ -174,7 +199,7 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 		_, imageRequest := s.relayInfo.Request.(*dto.ImageRequest)
 		requireAvailableQuota = requireAvailableQuota || imageRequest || s.relayInfo.ImageRequestCount > 0
 	}
-	if s.settled || s.refunded || s.trusted && !requireAvailableQuota || targetQuota <= s.preConsumedQuota {
+	if s.settled || s.refundInProgress || s.fundingRefunded || s.tokenRefunded || s.extraRefunded || s.trusted && !requireAvailableQuota || targetQuota <= s.preConsumedQuota {
 		return nil
 	}
 
