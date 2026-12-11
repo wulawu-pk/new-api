@@ -54,3 +54,19 @@ func TestRewriteClaudeToolIDsReturnsOriginalBytesWhenUnchanged(t *testing.T) {
 		assert.Equal(t, input, got)
 	}
 }
+
+func TestRewriteClaudeToolIDsEditsOnlyTheIDBytes(t *testing.T) {
+	input := []byte(`{"z":1,"a":12345678901234567890,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"call_c37f3c17a981","name":"t","input":{"q":"<b>&","y":2,"x":1}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_c37f3c17a981","content":"ok"}]}]}`)
+	want := bytes.ReplaceAll(input, []byte("call_c37f3c17a981"), []byte("toolu_c37f3c17a981"))
+	assert.Equal(t, string(want), string(RewriteClaudeToolIDs(input)))
+}
+
+func TestRewriteClaudeToolIDsLeavesToolInputsAlone(t *testing.T) {
+	input := []byte(`{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ok","name":"t","input":{"type":"tool_use","id":"call_inside"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_ok","content":[{"type":"tool_use","id":"call_nested"}]}]}]}`)
+	assert.Equal(t, input, RewriteClaudeToolIDs(input))
+}
+
+func TestRewriteClaudeToolIDsSkipsStringContent(t *testing.T) {
+	input := []byte(`{"messages":[{"role":"user","content":"hello"}]}`)
+	assert.Equal(t, input, RewriteClaudeToolIDs(input))
+}
