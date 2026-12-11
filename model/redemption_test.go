@@ -148,6 +148,30 @@ func TestRedeemCreditsQuotaExactlyOnce(t *testing.T) {
 	assert.Equal(t, 500, user.Quota)
 }
 
+func TestRedemptionEditDoesNotOverwriteConcurrentRedeem(t *testing.T) {
+	userId, key := setupRedeemFixture(t, 500)
+	var stale Redemption
+	require.NoError(t, DB.First(&stale, "key = ?", key).Error)
+
+	_, err := Redeem(key, userId)
+	require.NoError(t, err)
+
+	stale.Name = "edited-name"
+	stale.Quota = 600
+	require.NoError(t, stale.Update())
+
+	var saved Redemption
+	require.NoError(t, DB.First(&saved, "key = ?", key).Error)
+	assert.Equal(t, "edited-name", saved.Name)
+	assert.Equal(t, 600, saved.Quota)
+	assert.Equal(t, common.RedemptionCodeStatusUsed, saved.Status)
+	assert.Equal(t, userId, saved.UsedUserId)
+	assert.NotZero(t, saved.RedeemedTime)
+	assert.Error(t, stale.UpdateStatus(common.RedemptionCodeStatusEnabled))
+	assert.NoError(t, DB.First(&saved, "key = ?", key).Error)
+	assert.Equal(t, common.RedemptionCodeStatusUsed, saved.Status)
+}
+
 func TestRedeemRejectsWalletOverflow(t *testing.T) {
 	userId, key := setupRedeemFixture(t, 11)
 	require.NoError(t, DB.Model(&User{}).Where("id = ?", userId).Update("quota", common.MaxWalletQuota-10).Error)

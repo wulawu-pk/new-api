@@ -202,7 +202,7 @@ func (redemption *Redemption) SelectUpdate() error {
 	return DB.Model(redemption).Select("redeemed_time", "status").Updates(redemption).Error
 }
 
-// Update Make sure your token's fields is completed, because this will update non-zero values
+// Update modifies only administrator-editable fields; redemption state is owned by Redeem.
 func (redemption *Redemption) Update() error {
 	if redemption.Quota <= 0 {
 		return errors.New("redemption quota must be positive")
@@ -210,10 +210,25 @@ func (redemption *Redemption) Update() error {
 	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
 		return err
 	}
-	var err error
-	err = DB.Model(redemption).Select("name", "status", "quota", "redeemed_time", "expired_time").Updates(redemption).Error
-	return err
+	return DB.Model(&Redemption{}).Where("id = ?", redemption.Id).Updates(map[string]any{
+		"name":         redemption.Name,
+		"quota":        redemption.Quota,
+		"expired_time": redemption.ExpiredTime,
+	}).Error
 }
+
+// UpdateStatus changes status only while the code is not used.
+func (redemption *Redemption) UpdateStatus(status int) error {
+	result := DB.Model(&Redemption{}).Where("id = ? AND status <> ?", redemption.Id, common.RedemptionCodeStatusUsed).Update("status", status)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("used redemption code status cannot be changed")
+	}
+	return nil
+}
+
 
 func (redemption *Redemption) Delete() error {
 	var err error

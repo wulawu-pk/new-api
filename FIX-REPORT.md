@@ -12,3 +12,10 @@
 - 失败测试先行：`TestRedemptionKeyLogValueMasksMiddle`、`TestRedemptionKeyLogValueHidesShortKeys` 在添加实现前因 `maskRedemptionKey` 未定义而编译失败；实现后通过。日志现在仅记录前后四位掩码，短卡密整体掩码。
 - 额外检索兑换和令牌相关日志写入点，未发现其他直接将卡密明文写入日志的命中；日志搜索需按每次新增发现继续复核。
 - SEC-01：`TestRedemptionKeyLogValueHidesShortKeys` 增加 8 位输入，修复前返回 `1234****5678`，所有字符均可恢复。`controller/redemption_log.go` 在长度恰为 8 时也完全遮盖，目标测试通过。
+- 提交：`7ce015c869b9`。
+
+## PAY-01：卡密编辑与兑换并发安全
+
+- 文件：`controller/redemption.go`、`model/redemption.go`、`model/redemption_test.go`。
+- 失败测试先行：`TestRedemptionEditDoesNotOverwriteConcurrentRedeem` 在修复前断言实际暴露 `status` 被恢复为启用且兑换时间/使用者被清空；实现后的测试验证编辑字段可以更新、兑换状态及关联字段保留，且状态接口无法将已用卡改回可用。
+- 改法：信息编辑仅以 map 更新名称、额度、过期时间；状态单独更新且带非已用状态条件。兑换事务字段不会由编辑保存。

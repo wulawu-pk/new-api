@@ -155,7 +155,13 @@ func UpdateRedemption(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if statusOnly == "" {
+	if statusOnly != "" {
+		if err := cleanRedemption.UpdateStatus(redemption.Status); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		cleanRedemption.Status = redemption.Status
+	} else {
 		if redemption.Quota <= 0 {
 			common.ApiErrorT(c, "Redemption quota must be positive")
 			return
@@ -168,18 +174,13 @@ func UpdateRedemption(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
-		// If you add more fields, please also update redemption.Update()
 		cleanRedemption.Name = redemption.Name
 		cleanRedemption.Quota = redemption.Quota
 		cleanRedemption.ExpiredTime = redemption.ExpiredTime
-	}
-	if statusOnly != "" {
-		cleanRedemption.Status = redemption.Status
-	}
-	err = cleanRedemption.Update()
-	if err != nil {
-		common.ApiError(c, err)
-		return
+		if err := cleanRedemption.Update(); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
