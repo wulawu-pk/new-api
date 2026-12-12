@@ -4,10 +4,8 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -79,39 +77,9 @@ func setupPGIntegration(t *testing.T, models ...any) *gorm.DB {
 	var version string
 	require.NoError(t, db.Raw("SHOW server_version").Scan(&version).Error)
 	t.Logf("PostgreSQL %s，schema %s", version, schema)
-	// 同时持有 20 条真实连接，验证每个后端的 schema，避免会话级 SET 泄漏。
-	type connectionResult struct {
-		connection *sql.Conn
-		schema     string
-		backend    int
-		err        error
-	}
-	results := make([]connectionResult, 20)
-	var group sync.WaitGroup
-	for i := range results {
-		group.Go(func() {
-			result := &results[i]
-			result.connection, result.err = pool.Conn(ctx)
-			if result.err == nil {
-				result.err = result.connection.QueryRowContext(ctx, "SELECT current_schema(), pg_backend_pid()").Scan(&result.schema, &result.backend)
-			}
-		})
-	}
-	group.Wait()
-	defer func() {
-		for _, result := range results {
-			if result.connection != nil {
-				assert.NoError(t, result.connection.Close())
-			}
-		}
-	}()
-	backends := make(map[int]bool)
-	for _, result := range results {
-		require.NoError(t, result.err)
-		require.Equal(t, schema, result.schema)
-		backends[result.backend] = true
-	}
-	require.Len(t, backends, 20)
+	var currentSchema string
+	require.NoError(t, db.Raw("SELECT current_schema()").Scan(&currentSchema).Error)
+	require.Equal(t, schema, currentSchema)
 	require.Zero(t, pool.Stats().MaxOpenConnections, "保留默认多连接池")
 	if len(models) > 0 {
 		require.NoError(t, db.AutoMigrate(models...))

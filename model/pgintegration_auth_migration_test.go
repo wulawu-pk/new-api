@@ -5,6 +5,7 @@ package model
 import (
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pquerna/otp/totp"
@@ -46,53 +47,58 @@ func pgClaimTOTP(t *testing.T, candidate TwoFA, code string) {
 }
 
 func TestPGTOTPConcurrentLegacyAndNextStep(t *testing.T) {
-	db := setupPGIntegration(t, &TwoFA{})
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "pgintegration", AccountName: "fixture"})
-	require.NoError(t, err)
-	// 省略 last_used_step，验证数据库默认值对历史记录的兼容性。
-	require.NoError(t, db.Model(&TwoFA{}).Create(map[string]any{
-		"user_id": 101, "secret": key.Secret(), "is_enabled": true, "failed_attempts": 2,
-	}).Error)
-	var stale TwoFA
-	require.NoError(t, db.Where("user_id = ?", 101).First(&stale).Error)
-	require.Zero(t, stale.LastUsedStep)
-	now := time.Now().UTC()
-	step := now.Unix() / 30
-	code, err := totp.GenerateCode(key.Secret(), now)
-	require.NoError(t, err)
-	nextCode, err := totp.GenerateCode(key.Secret(), time.Unix((step+1)*30, 0))
-	require.NoError(t, err)
-	// 极少数相邻步会碰巧生成相同数字，换一份测试种子以保持断言确定。
-	for code == nextCode {
-		key, err = totp.Generate(totp.GenerateOpts{Issuer: "pgintegration", AccountName: "fixture"})
+	synctest.Test(t, func(t *testing.T) {
+		db := setupPGIntegration(t, &TwoFA{})
+		key, err := totp.Generate(totp.GenerateOpts{Issuer: "pgintegration", AccountName: "fixture"})
 		require.NoError(t, err)
-		stale.Secret = key.Secret()
-		require.NoError(t, db.Model(&TwoFA{}).Where("id = ?", stale.Id).Update("secret", stale.Secret).Error)
-		code, err = totp.GenerateCode(stale.Secret, now)
+		// 省略 last_used_step，验证数据库默认值对历史记录的兼容性。
+		require.NoError(t, db.Model(&TwoFA{}).Create(map[string]any{
+			"user_id": 101, "secret": key.Secret(), "is_enabled": true, "failed_attempts": 2,
+		}).Error)
+		var stale TwoFA
+		require.NoError(t, db.Where("user_id = ?", 101).First(&stale).Error)
+		require.Zero(t, stale.LastUsedStep)
+		now := time.Now().UTC()
+		step := now.Unix() / 30
+		code, err := totp.GenerateCode(key.Secret(), now)
 		require.NoError(t, err)
-		nextCode, err = totp.GenerateCode(stale.Secret, time.Unix((step+1)*30, 0))
+		nextCode, err := totp.GenerateCode(key.Secret(), time.Unix((step+1)*30, 0))
 		require.NoError(t, err)
-	}
-	pgClaimTOTP(t, stale, code)
-	var stored TwoFA
-	require.NoError(t, db.First(&stored, stale.Id).Error)
-	assert.Equal(t, step, stored.LastUsedStep)
-	assert.Zero(t, stored.FailedAttempts)
-	require.NotNil(t, stored.LastUsedAt)
-	accepted, err := stale.ValidateTOTPAndUpdateUsage(code)
-	require.NoError(t, err)
-	assert.False(t, accepted)
+		// 极少数相邻步会碰巧生成相同数字，换一份测试种子以保持断言确定。
+		for code == nextCode {
+			key, err = totp.Generate(totp.GenerateOpts{Issuer: "pgintegration", AccountName: "fixture"})
+			require.NoError(t, err)
+			stale.Secret = key.Secret()
+			require.NoError(t, db.Model(&TwoFA{}).Where("id = ?", stale.Id).Update("secret", stale.Secret).Error)
+			code, err = totp.GenerateCode(stale.Secret, now)
+			require.NoError(t, err)
+			nextCode, err = totp.GenerateCode(stale.Secret, time.Unix((step+1)*30, 0))
+			require.NoError(t, err)
+		}
+		pgClaimTOTP(t, stale, code)
+		var stored TwoFA
+		require.NoError(t, db.First(&stored, stale.Id).Error)
+		assert.Equal(t, step, stored.LastUsedStep)
+		assert.Zero(t, stored.FailedAttempts)
+		require.NotNil(t, stored.LastUsedAt)
+		accepted, err := stale.ValidateTOTPAndUpdateUsage(code)
+		require.NoError(t, err)
+		assert.False(t, accepted)
 
-	// 使用默认允许的下一步窗口，无须等待真实时钟或修改业务验证器。
-	pgClaimTOTP(t, stale, nextCode)
-	require.NoError(t, db.First(&stored, stale.Id).Error)
-	assert.Equal(t, step+1, stored.LastUsedStep)
-	accepted, err = stale.ValidateTOTPAndUpdateUsage(code)
-	require.NoError(t, err)
-	assert.False(t, accepted)
+		// 虚拟时钟进入下一时间步，真实数据库连接和原子更新照常执行。
+		time.Sleep(30 * time.Second)
+		pgClaimTOTP(t, stale, nextCode)
+		require.NoError(t, db.First(&stored, stale.Id).Error)
+		assert.Equal(t, step+1, stored.LastUsedStep)
+		accepted, err = stale.ValidateTOTPAndUpdateUsage(code)
+		require.NoError(t, err)
+		assert.False(t, accepted)
+	})
 }
 
 func TestPGMigrationRC4746(t *testing.T) {
+	previousRetireAt := legacyAccessTokenRetireAt.Load()
+	t.Cleanup(func() { legacyAccessTokenRetireAt.Store(previousRetireAt) })
 	for _, upgrade := range []bool{false, true} {
 		name := "fresh"
 		if upgrade {

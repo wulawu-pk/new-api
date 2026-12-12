@@ -131,7 +131,6 @@ func TestPGRunBillingCompensationOnceConcurrentSameScan(t *testing.T) {
 	})
 	pgRequireCompensationResults(t, results, 0)
 	require.NoError(t, db.Callback().Query().Remove(callback))
-	require.NoError(t, RunBillingCompensationOnce(context.Background()))
 	require.NoError(t, db.First(&user, user.Id).Error)
 	require.NoError(t, db.First(&token, token.Id).Error)
 	assert.Equal(t, 217, user.Quota)
@@ -145,6 +144,13 @@ func TestPGRunBillingCompensationOnceConcurrentSameScan(t *testing.T) {
 		assert.Empty(t, entry.LastError)
 		assert.Zero(t, entry.Attempts)
 	}
+	// 先核对并发执行的结果，再验证后续重复扫描不会再次入账。
+	require.NoError(t, RunBillingCompensationOnce(context.Background()))
+	require.NoError(t, db.First(&user, user.Id).Error)
+	require.NoError(t, db.First(&token, token.Id).Error)
+	assert.Equal(t, 217, user.Quota)
+	assert.Equal(t, 217, token.RemainQuota)
+	assert.Equal(t, 53, token.UsedQuota)
 }
 
 // 通过真实预扣入口创建并重放退款记录。
@@ -216,9 +222,6 @@ func TestPGSubscriptionRefundConcurrentReplay(t *testing.T) {
 				}
 			})
 			pgRequireCompensationResults(t, results, len(entries))
-			require.NoError(t, RunBillingCompensationOnce(context.Background()))
-			require.NoError(t, model.RefundBillingSubscription(record.RequestId, sub.Id, sub.UserId))
-			require.NoError(t, model.RefundSubscriptionPreConsume(record.RequestId))
 			require.NoError(t, db.First(&sub, sub.Id).Error)
 			require.NoError(t, db.First(&record, record.Id).Error)
 			assert.EqualValues(t, 70, sub.AmountUsed)
@@ -228,6 +231,10 @@ func TestPGSubscriptionRefundConcurrentReplay(t *testing.T) {
 				require.NoError(t, db.First(&entry, entry.Id).Error)
 				assert.Equal(t, "completed", entry.Status)
 			}
+			// 并发状态已核对，再通过三个入口串行重放并检查幂等性。
+			require.NoError(t, RunBillingCompensationOnce(context.Background()))
+			require.NoError(t, model.RefundBillingSubscription(record.RequestId, sub.Id, sub.UserId))
+			require.NoError(t, model.RefundSubscriptionPreConsume(record.RequestId))
 			_, err := model.PreConsumeUserSubscription(record.RequestId, sub.UserId, "pg-model", 0, 20)
 			require.EqualError(t, err, "subscription pre-consume already refunded")
 			require.NoError(t, db.First(&sub, sub.Id).Error)

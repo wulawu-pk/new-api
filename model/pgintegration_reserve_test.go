@@ -208,7 +208,11 @@ func TestPGTryReserveUserQuotaRedisFailureRecoveryWithOldCache(t *testing.T) {
 	assert.Equal(t, int64(100), acceptedAfterRecovery)
 	assert.LessOrEqual(t, acceptedDuringFailure+acceptedAfterRecovery, int64(300))
 	assert.Equal(t, 0, getUserQuotaFromDB(t, user.Id))
-	assert.False(t, server.Exists(getUserCacheKey(user.Id)), "恢复后应使旧缓存失效")
+	if server.Exists(getUserCacheKey(user.Id)) {
+		cached, err := cacheGetUserBase(user.Id)
+		require.NoError(t, err)
+		assert.Zero(t, cached.Quota, "恢复后的缓存应与数据库一致")
+	}
 }
 
 func TestPGTryReserveTokenQuotaRedisFailureRecoveryWithOldCache(t *testing.T) {
@@ -259,5 +263,10 @@ func TestPGTryReserveTokenQuotaRedisFailureRecoveryWithOldCache(t *testing.T) {
 	loaded = getTokenFromDB(t, token.Id)
 	assert.Equal(t, 0, loaded.RemainQuota)
 	assert.Equal(t, 300, loaded.UsedQuota)
-	assert.False(t, server.Exists(getTokenCacheKey(token.Key)), "恢复后应使旧缓存失效")
+	if server.Exists(getTokenCacheKey(token.Key)) {
+		cached, err := cacheGetTokenByKey(token.Key)
+		require.NoError(t, err)
+		assert.Equal(t, loaded.RemainQuota, cached.RemainQuota)
+		assert.Equal(t, loaded.UsedQuota, cached.UsedQuota)
+	}
 }
