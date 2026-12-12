@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/go-redis/redis/v8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
@@ -816,6 +821,7 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+	require.NoError(t, model.DB.Create(task).Error)
 
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("adaptor adjustment"))
 
@@ -855,6 +861,7 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+	require.NoError(t, model.DB.Create(task).Error)
 
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("adaptor adjustment"))
 
@@ -954,6 +961,7 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceSubscription, subID)
+	require.NoError(t, model.DB.Create(task).Error)
 
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("subscription over-charge"))
 
@@ -1265,6 +1273,7 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 	// PerCallBilling defaults to false
+	require.NoError(t, model.DB.Create(task).Error)
 
 	adaptor := &mockAdaptor{adjustReturn: adaptorQuota}
 	taskResult := &relaycommon.TaskInfo{Status: model.TaskStatusSuccess}
@@ -1367,6 +1376,7 @@ func TestSettle_TieredSuccessStillRecomputes(t *testing.T) {
 		EstimatedTier:    "base",
 	}
 
+	require.NoError(t, model.DB.Create(task).Error)
 	settled := settleTaskBillingOnComplete(
 		ctx,
 		&mockAdaptor{adjustReturn: 1},
@@ -1440,6 +1450,7 @@ func TestSettle_TieredUsageFactsMergeCompletionOverSubmission(t *testing.T) {
 				EstimatedTier:    "base",
 			}
 
+			require.NoError(t, model.DB.Create(task).Error)
 			settled := settleTaskBillingOnComplete(
 				context.Background(),
 				&mockAdaptor{},
@@ -1489,6 +1500,7 @@ func TestSettle_TieredSnapshotWriteBackUsesSettledFactsAndMatchedTier(t *testing
 		EstimatedTier:    "720P",
 	}
 
+	require.NoError(t, model.DB.Create(task).Error)
 	settled := settleTaskBillingOnComplete(
 		context.Background(),
 		&mockAdaptor{},
@@ -1565,6 +1577,7 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 			seedChannel(t, channelID)
 
 			task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+			require.NoError(t, model.DB.Create(task).Error)
 			settled := settleTaskBillingOnComplete(
 				context.Background(),
 				&mockAdaptor{},
@@ -1590,6 +1603,250 @@ func assertTaskExprAdminOnly(t *testing.T, other map[string]any, expression stri
 	adminInfo, ok := other["admin_info"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte(expression)), adminInfo["expr_b64"])
+}
+
+func TestTaskSettlementRollsBackAndRetries(t *testing.T) {
+	for _, source := range []string{BillingSourceWallet, BillingSourceSubscription} {
+		for _, leg := range []string{"tokens", "users", "channels", "tasks", "user_subscriptions"} {
+			if source == BillingSourceWallet && leg == "user_subscriptions" {
+				continue
+			}
+			t.Run(source+"/"+leg, func(t *testing.T) {
+				truncate(t)
+				seedUser(t, 910001, 900)
+				seedToken(t, 910001, 910001, "synthetic-settlement", 900)
+				seedChannel(t, 910001)
+				seedSubscription(t, 910001, 910001, 1000, 100)
+				seedChargedAccounting(t, 910001, 910001, 910001, 100, 1)
+				task := makeTask(910001, 910001, 100, 910001, source, 910001)
+				task.Status = model.TaskStatusSuccess
+				require.NoError(t, model.DB.Create(task).Error)
+				name := "test:settlement-leg"
+				target := 150
+				if leg == "users" {
+					target = 50
+				}
+				require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register(name, func(db *gorm.DB) {
+					if db.Statement.Table == leg {
+						// Allow the durable intent write, then fail the transactional claim.
+						updates, _ := db.Statement.Dest.(map[string]any)
+						_, writesQuota := updates["quota"]
+						if leg != "tasks" || writesQuota {
+							db.AddError(errors.New("injected settlement failure"))
+						}
+					}
+				}))
+				RecalculateTaskQuota(context.Background(), task, target, common.NewMessage("test settlement"))
+				require.NoError(t, model.DB.Callback().Update().Remove(name))
+				var user model.User
+				var token model.Token
+				var stored model.Task
+				require.NoError(t, model.DB.First(&user, 910001).Error)
+				require.NoError(t, model.DB.First(&token, 910001).Error)
+				require.NoError(t, model.DB.First(&stored, task.ID).Error)
+				assert.Equal(t, 900, user.Quota)
+				assert.Equal(t, 900, token.RemainQuota)
+				assert.Equal(t, 100, stored.Quota)
+				assert.True(t, stored.SettlePending)
+				assert.Equal(t, target, stored.SettleTargetQuota)
+				require.True(t, model.HasUnfinishedSyncTasks())
+				RunTaskPollingOnce(context.Background(), nil)
+				RunTaskPollingOnce(context.Background(), nil)
+				require.NoError(t, model.DB.First(&user, 910001).Error)
+				require.NoError(t, model.DB.First(&token, 910001).Error)
+				require.NoError(t, model.DB.First(&stored, task.ID).Error)
+				wantWallet := 1000 - target
+				if source == BillingSourceSubscription {
+					wantWallet = 900
+				}
+				assert.Equal(t, wantWallet, user.Quota)
+				assert.Equal(t, 1000-target, token.RemainQuota)
+				assert.Equal(t, target, user.UsedQuota)
+				assert.Equal(t, 1, user.RequestCount)
+				assert.Equal(t, target, stored.Quota)
+				var sub model.UserSubscription
+				require.NoError(t, model.DB.First(&sub, 910001).Error)
+				wantUsed := int64(100)
+				if source == BillingSourceSubscription {
+					wantUsed = int64(target)
+				}
+				assert.Equal(t, wantUsed, sub.AmountUsed)
+				var logs int64
+				require.NoError(t, model.DB.Model(&model.Log{}).Count(&logs).Error)
+				assert.EqualValues(t, 1, logs)
+			})
+		}
+	}
+}
+
+type settlementCacheFailureHook struct {
+	commands []string
+}
+
+func (h *settlementCacheFailureHook) BeforeProcess(ctx context.Context, cmd redis.Cmder) (context.Context, error) {
+	h.commands = append(h.commands, cmd.Name())
+	return ctx, errors.New("injected cache failure")
+}
+func (h *settlementCacheFailureHook) AfterProcess(context.Context, redis.Cmder) error { return nil }
+func (h *settlementCacheFailureHook) BeforeProcessPipeline(ctx context.Context, _ []redis.Cmder) (context.Context, error) {
+	return ctx, errors.New("injected cache failure")
+}
+func (h *settlementCacheFailureHook) AfterProcessPipeline(context.Context, []redis.Cmder) error {
+	return nil
+}
+
+func TestTaskSettlementCrashRecoveryAndConcurrentClaim(t *testing.T) {
+	for _, target := range []int{0, 50, 100, 150} {
+		t.Run(fmt.Sprint(target), func(t *testing.T) {
+			truncate(t)
+			seedUser(t, 910002, 900)
+			seedToken(t, 910002, 910002, "synthetic-crash-token", 900)
+			seedChannel(t, 910002)
+			seedChargedAccounting(t, 910002, 910002, 910002, 100, 1)
+			task := makeTask(910002, 910002, 100, 910002, BillingSourceWallet, 0)
+			task.Status = model.TaskStatusSuccess
+			task.SettlePending = true
+			task.SettleTargetQuota = target
+			require.NoError(t, model.DB.Create(task).Error)
+			require.True(t, model.HasUnfinishedSyncTasks())
+			stale := *task
+			var workers sync.WaitGroup
+			for range 4 {
+				workers.Go(func() {
+					copy := stale
+					RecalculateTaskQuota(context.Background(), &copy, target, common.NewMessage("test retry"))
+				})
+			}
+			workers.Wait()
+			RunTaskPollingOnce(context.Background(), nil)
+			RecalculateTaskQuota(context.Background(), &stale, target, common.NewMessage("stale retry"))
+			assert.Equal(t, 1000-target, getUserQuota(t, 910002))
+			assert.Equal(t, 1000-target, getTokenRemainQuota(t, 910002))
+			assert.Equal(t, target, getTokenUsedQuota(t, 910002))
+			assert.Equal(t, int64(target), getChannelUsedQuota(t, 910002))
+			require.NoError(t, model.DB.First(task, task.ID).Error)
+			assert.False(t, task.SettlePending)
+			assert.Equal(t, target, task.Quota)
+			assert.False(t, model.HasUnfinishedSyncTasks())
+			wantLogs := int64(1)
+			if target == 100 {
+				wantLogs = 0
+			}
+			assert.Equal(t, wantLogs, countLogs(t))
+		})
+	}
+}
+
+func TestTaskSettlementCacheFailureKeepsCommittedAccounting(t *testing.T) {
+	truncate(t)
+	seedUser(t, 910003, 900)
+	seedToken(t, 910003, 910003, "synthetic-cache-token", 900)
+	seedChannel(t, 910003)
+	task := makeTask(910003, 910003, 100, 910003, BillingSourceWallet, 0)
+	require.NoError(t, model.DB.Create(task).Error)
+	previousRedis, previousEnabled := common.RDB, common.RedisEnabled
+	client := redis.NewClient(&redis.Options{Addr: "unused.invalid:1", MaxRetries: -1})
+	hook := &settlementCacheFailureHook{}
+	client.AddHook(hook)
+	common.RDB, common.RedisEnabled = client, true
+	t.Cleanup(func() { common.RDB, common.RedisEnabled = previousRedis, previousEnabled; client.Close() })
+	RecalculateTaskQuota(context.Background(), task, 150, common.NewMessage("cache failure"))
+	assert.Equal(t, 850, getUserQuota(t, 910003))
+	assert.Equal(t, 850, getTokenRemainQuota(t, 910003))
+	assert.False(t, task.SettlePending)
+	deleteAttempts := 0
+	for _, command := range hook.commands {
+		if command == "del" {
+			deleteAttempts++
+		}
+	}
+	assert.Equal(t, 2, deleteAttempts)
+	require.GreaterOrEqual(t, len(hook.commands), 2)
+	assert.Equal(t, []string{"del", "del"}, hook.commands[:2])
+	assert.EqualValues(t, 1, countLogs(t))
+}
+
+func TestTaskSettlementSurvivesStaleTerminalUpdate(t *testing.T) {
+	truncate(t)
+	seedUser(t, 910006, 900)
+	seedToken(t, 910006, 910006, "synthetic-stale-settlement", 900)
+	seedChannel(t, 910006)
+	seedChargedAccounting(t, 910006, 910006, 910006, 100, 1)
+	task := makeTask(910006, 910006, 100, 910006, BillingSourceWallet, 0)
+	task.Status = model.TaskStatusSuccess
+	task.SettlePending = true
+	task.SettleTargetQuota = 150
+	require.NoError(t, model.DB.Create(task).Error)
+	stale := *task
+
+	RecalculateTaskQuota(context.Background(), task, 150, common.NewMessage("settlement"))
+	stale.Progress = "100%"
+	won, err := stale.UpdateWithStatus(model.TaskStatusSuccess)
+	require.NoError(t, err)
+	require.True(t, won)
+	RunTaskPollingOnce(context.Background(), nil)
+
+	var stored model.Task
+	require.NoError(t, model.DB.First(&stored, task.ID).Error)
+	assert.Equal(t, 150, stored.Quota)
+	assert.False(t, stored.SettlePending)
+	assert.Equal(t, 850, getUserQuota(t, 910006))
+	assert.Equal(t, 850, getTokenRemainQuota(t, 910006))
+	assert.EqualValues(t, 150, getChannelUsedQuota(t, 910006))
+	assert.EqualValues(t, 1, countLogs(t))
+}
+
+func TestTaskSettlementRestartPolling(t *testing.T) {
+	truncate(t)
+	seedUser(t, 910004, 900)
+	task := makeTask(910004, 0, 100, 0, BillingSourceWallet, 0)
+	task.Status = model.TaskStatusSuccess
+	task.SettlePending = true
+	task.SettleTargetQuota = 50
+	require.NoError(t, model.DB.Create(task).Error)
+	RunTaskPollingOnce(context.Background(), nil)
+	RunTaskPollingOnce(context.Background(), nil)
+	require.NoError(t, model.DB.First(task, task.ID).Error)
+	assert.Equal(t, 50, task.Quota)
+	assert.False(t, task.SettlePending)
+	assert.Equal(t, 950, getUserQuota(t, 910004))
+	assert.EqualValues(t, 1, countLogs(t))
+}
+
+type fixedSettlementAdaptor struct{ taskPollingFetchAdaptor }
+
+func (*fixedSettlementAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) int {
+	return 150
+}
+
+func TestTaskTerminalPersistsSettlementIntentBeforeApplying(t *testing.T) {
+	truncate(t)
+	seedUser(t, 910005, 900)
+	task := makeTask(910005, 0, 100, 0, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext = nil
+	require.NoError(t, model.DB.Create(task).Error)
+	name := "test:terminal-intent"
+	require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register(name, func(db *gorm.DB) {
+		if db.Statement.Table == "users" {
+			db.AddError(errors.New("injected wallet failure"))
+		}
+	}))
+	task.Status = model.TaskStatusSuccess
+	fixed := &fixedSettlementAdaptor{}
+	require.NoError(t, persistTerminalTask(context.Background(), fixed, task, model.TaskStatusInProgress,
+		&relaycommon.TaskInfo{Status: model.TaskStatusSuccess, UsageFacts: map[string]any{"seconds": float64(2)}}))
+	require.NoError(t, model.DB.Callback().Update().Remove(name))
+	var stored model.Task
+	require.NoError(t, model.DB.First(&stored, task.ID).Error)
+	assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), stored.Status)
+	assert.True(t, stored.SettlePending)
+	assert.Equal(t, 100, stored.Quota)
+	require.Positive(t, stored.SettleTargetQuota)
+	RunTaskPollingOnce(context.Background(), nil)
+	require.NoError(t, model.DB.First(&stored, task.ID).Error)
+	assert.False(t, stored.SettlePending)
+	assert.Equal(t, stored.SettleTargetQuota, stored.Quota)
+	assert.Equal(t, 1000-stored.Quota, getUserQuota(t, 910005))
 }
 
 func TestTaskBillingOtherPublishesTaskTierPrices(t *testing.T) {
