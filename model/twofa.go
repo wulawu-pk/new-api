@@ -19,6 +19,7 @@ type TwoFA struct {
 	FailedAttempts int            `json:"failed_attempts" gorm:"default:0"`
 	LockedUntil    *time.Time     `json:"locked_until,omitempty"`
 	LastUsedAt     *time.Time     `json:"last_used_at,omitempty"`
+	LastUsedStep   int64          `json:"-" gorm:"not null;default:0"`
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
 	DeletedAt      gorm.DeletedAt `json:"-" gorm:"index"`
@@ -281,7 +282,8 @@ func (t *TwoFA) ValidateTOTPAndUpdateUsage(code string) (bool, error) {
 	}
 
 	// 验证TOTP码
-	if !common.ValidateTOTPCode(t.Secret, code) {
+	valid, step := common.ValidateTOTPCodeWithStep(t.Secret, code, time.Now())
+	if !valid {
 		// 增加失败次数
 		if err := t.IncrementFailedAttempts(); err != nil {
 			return false, err
@@ -289,16 +291,30 @@ func (t *TwoFA) ValidateTOTPAndUpdateUsage(code string) (bool, error) {
 		return false, nil
 	}
 
-	// 验证成功，重置失败次数并更新最后使用时间
+	// 原子认领匹配步，避免陈旧对象和并发请求重复接受同一个验证码。
+	if t.Id == 0 {
+		return false, errors.New("2FA record ID is empty")
+	}
 	now := time.Now()
+	result := DB.Model(&TwoFA{}).
+		Where("id = ? AND last_used_step < ?", t.Id, step).
+		Updates(map[string]any{
+			"last_used_step":  step,
+			"failed_attempts": 0,
+			"locked_until":    nil,
+			"last_used_at":    now,
+		})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	if result.RowsAffected == 0 {
+		// 重复提交不增加失败计数，沿用验证码错误的调用方响应。
+		return false, nil
+	}
+	t.LastUsedStep = step
 	t.FailedAttempts = 0
 	t.LockedUntil = nil
 	t.LastUsedAt = &now
-
-	if err := t.updateUsageState(); err != nil {
-		return false, err
-	}
-
 	return true, nil
 }
 

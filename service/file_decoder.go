@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -21,7 +22,11 @@ import (
 // GetFileTypeFromUrl 获取文件类型，返回 mime type， 例如 image/jpeg, image/png, image/gif, image/bmp, image/tiff, application/pdf
 // 如果获取失败，返回 application/octet-stream
 func GetFileTypeFromUrl(c *gin.Context, url string, reason ...string) (string, error) {
-	response, err := DoDownloadRequest(url, []string{"get_mime_type", strings.Join(reason, ", ")}...)
+	ctx := context.Background()
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	response, err := DoDownloadRequestWithContext(ctx, url, []string{"get_mime_type", strings.Join(reason, ", ")}...)
 	if err != nil {
 		common.SysLog(common.LogText("fail to get file type from url: %s, error: %s", url, err.Error()))
 		return "", err
@@ -89,7 +94,10 @@ func GetFileTypeFromUrl(c *gin.Context, url string, reason ...string) (string, e
 		if len(readData) < limit {
 			need := limit - len(readData)
 			tmp := make([]byte, need)
-			n, _ := io.ReadFull(response.Body, tmp)
+			n, err := io.ReadFull(response.Body, tmp)
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return "", err
+			}
 			if n > 0 {
 				readData = append(readData, tmp[:n]...)
 			}

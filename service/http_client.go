@@ -23,6 +23,8 @@ import (
 var (
 	httpClient              *http.Client
 	ssrfProtectedHTTPClient *http.Client
+	mediaFetchHTTPClient    *http.Client
+	mediaWorkerHTTPClient   *http.Client
 	proxyClients            = proxyHTTPClientCache{
 		clients: make(map[string]*http.Client),
 		aliases: make(map[string]string),
@@ -141,6 +143,18 @@ func InitHttpClient() {
 	httpClient = newDirectHTTPClient(policy, nil)
 	proxyClients.store(clientCacheKey("", policy), httpClient)
 	ssrfProtectedHTTPClient = newProtectedFetchHTTPClient()
+	mediaFetchHTTPClient = newProtectedFetchHTTPClient()
+	headerSeconds := common.MediaFetchHeaderTimeout
+	if headerSeconds <= 0 || headerSeconds > maxTimeoutSeconds {
+		headerSeconds = 30
+	}
+	headerTimeout := time.Duration(headerSeconds) * time.Second
+	mediaFetchHTTPClient.Transport.(*ssrfProtectedRoundTripper).responseHeaderTimeout = headerTimeout
+	mediaFetchHTTPClient.Timeout = mediaFetchTimeout()
+	workerTransport := newRelayHTTPTransport()
+	workerTransport.ResponseHeaderTimeout = headerTimeout
+	mediaWorkerHTTPClient = newRelayHTTPClient(workerTransport)
+	mediaWorkerHTTPClient.Timeout = mediaFetchTimeout()
 }
 
 // GetHttpClient returns the general outbound client used by relay/provider
