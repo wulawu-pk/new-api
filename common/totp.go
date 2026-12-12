@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
@@ -36,14 +37,33 @@ func GenerateTOTPSecret(accountName string) (*otp.Key, error) {
 
 // ValidateTOTPCode 验证TOTP验证码
 func ValidateTOTPCode(secret, code string) bool {
-	// 清理验证码格式
+	valid, _ := ValidateTOTPCodeWithStep(secret, code, time.Now())
+	return valid
+}
+
+// ValidateTOTPCodeWithStep 返回实际匹配的30秒时间步，偏移和顺序与库默认一致。
+func ValidateTOTPCodeWithStep(secret, code string, now time.Time) (bool, int64) {
 	cleanCode := strings.ReplaceAll(code, " ", "")
 	if len(cleanCode) != 6 {
-		return false
+		return false, 0
 	}
 
-	// 验证验证码
-	return totp.Validate(cleanCode, secret)
+	currentStep := now.UTC().Unix() / 30
+	for _, step := range []int64{currentStep, currentStep + 1, currentStep - 1} {
+		valid, err := totp.ValidateCustom(cleanCode, secret, time.Unix(step*30, 0).UTC(), totp.ValidateOpts{
+			Period:    30,
+			Skew:      0,
+			Digits:    otp.DigitsSix,
+			Algorithm: otp.AlgorithmSHA1,
+		})
+		if err != nil {
+			return false, 0
+		}
+		if valid {
+			return true, step
+		}
+	}
+	return false, 0
 }
 
 // GenerateBackupCodes 生成备用恢复码
