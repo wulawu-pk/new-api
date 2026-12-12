@@ -17,6 +17,7 @@ type BillingCompensation struct {
 	FundingSource  string
 	SubscriptionId int
 	RequestId      string
+	IdemKey        string `gorm:"index;size:191"`
 	Amount         int
 	Leg            string
 	Kind           string
@@ -64,66 +65,21 @@ func ApplyBillingCompensation(id int) (bool, error) {
 		if err := tx.First(&entry, id).Error; err != nil {
 			return err
 		}
-		switch entry.Leg {
-		case "token":
-			var token Token
-			if err := tx.Unscoped().First(&token, entry.TokenId).Error; err != nil {
+		// Legacy rows have no original operation key. Keep each historical
+		// compensation independent and give its retries a stable ledger key.
+		if entry.IdemKey == "" {
+			entry.IdemKey = fmt.Sprintf("legacy_compensation:%d", entry.Id)
+			if err := tx.Model(&entry).Update("idem_key", entry.IdemKey).Error; err != nil {
 				return err
 			}
-			tokenKey = token.Key
-			result := tx.Unscoped().Model(&Token{}).Where("id = ?", entry.TokenId).Updates(map[string]any{
-				"remain_quota":  gorm.Expr("remain_quota - ?", entry.Amount),
-				"used_quota":    gorm.Expr("used_quota + ?", entry.Amount),
-				"accessed_time": common.GetTimestamp(),
-			})
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return gorm.ErrRecordNotFound
-			}
-		case "funding", "subscription_extra":
-			switch entry.FundingSource {
-			case "wallet":
-				if entry.Amount < 0 {
-					if err := increaseUserQuotaTx(tx, entry.UserId, -entry.Amount); err != nil {
-						return err
-					}
-				} else {
-					result := tx.Model(&User{}).Where("id = ?", entry.UserId).Update("quota", gorm.Expr("quota - ?", entry.Amount))
-					if result.Error != nil {
-						return result.Error
-					}
-					if result.RowsAffected != 1 {
-						return gorm.ErrRecordNotFound
-					}
-				}
-			case "subscription":
-				if entry.Kind == "refund" && entry.Leg == "funding" {
-					var record SubscriptionPreConsumeRecord
-					if err := lockForUpdate(tx).Where("request_id = ?", entry.RequestId).First(&record).Error; err != nil {
-						return err
-					}
-					if record.UserSubscriptionId != entry.SubscriptionId || record.UserId != entry.UserId {
-						return fmt.Errorf("subscription refund record mismatch")
-					}
-					if record.Status != "refunded" {
-						if err := postConsumeUserSubscriptionDelta(tx, record.UserSubscriptionId, -record.PreConsumed); err != nil {
-							return err
-						}
-						if err := tx.Model(&record).Update("status", "refunded").Error; err != nil {
-							return err
-						}
-					}
-				} else if err := postConsumeUserSubscriptionDelta(tx, entry.SubscriptionId, int64(entry.Amount)); err != nil {
-					return err
-				}
-			default:
-				return fmt.Errorf("unknown funding source %q", entry.FundingSource)
-			}
-		default:
-			return fmt.Errorf("unknown billing leg %q", entry.Leg)
 		}
+		ledger := BillingLedger{IdemKey: entry.IdemKey, UserId: entry.UserId, TokenId: entry.TokenId,
+			FundingSource: entry.FundingSource, SubscriptionId: entry.SubscriptionId,
+			RequestId: entry.RequestId, Amount: entry.Amount, Leg: entry.Leg, Kind: entry.Kind}
+		if err := applyBillingLedgerTx(tx, &ledger); err != nil {
+			return err
+		}
+		tokenKey = ledger.TokenKey
 		if err := tx.Model(&entry).Updates(map[string]any{"status": "completed", "last_error": ""}).Error; err != nil {
 			return err
 		}
