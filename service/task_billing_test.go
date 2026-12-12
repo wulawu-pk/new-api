@@ -1760,9 +1760,9 @@ func TestTaskSettlementCacheFailureKeepsCommittedAccounting(t *testing.T) {
 			deleteAttempts++
 		}
 	}
-	assert.Equal(t, 2, deleteAttempts)
-	require.GreaterOrEqual(t, len(hook.commands), 2)
-	assert.Equal(t, []string{"del", "del"}, hook.commands[:2])
+	assert.Equal(t, 4, deleteAttempts)
+	require.GreaterOrEqual(t, len(hook.commands), 4)
+	assert.Equal(t, []string{"del", "del", "del", "del"}, hook.commands[:4])
 	assert.EqualValues(t, 1, countLogs(t))
 }
 

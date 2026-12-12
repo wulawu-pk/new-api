@@ -546,15 +546,19 @@ func (t *Task) UpdateQuota() error {
 }
 
 // UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
-// Returns (true, nil) if this caller won the update, (false, nil) if
-// another process already moved the task out of fromStatus. MySQL commonly
-// reports changed rows rather than matched rows, so a same-value no-op update
-// can also return false even when the status predicate still matched.
+// Terminal statuses cannot change, but same-status metadata updates are allowed.
+// Returns (true, nil) if this caller won the update, (false, nil) if a terminal
+// transition is rejected or another process already moved the task out of fromStatus.
+// MySQL commonly reports changed rows rather than matched rows, so a same-value
+// no-op update can also return false even when the status predicate still matched.
 //
 // Uses Model().Select("*").Updates() instead of Save() because GORM's Save
 // falls back to INSERT ON CONFLICT when the WHERE-guarded UPDATE matches
 // zero rows, which silently bypasses the CAS guard.
 func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
+	if (fromStatus == TaskStatusSuccess || fromStatus == TaskStatusFailure) && t.Status != fromStatus {
+		return false, nil
+	}
 	update := DB.Model(t).Where("status = ?", fromStatus).Select("*")
 	if fromStatus == TaskStatusSuccess || fromStatus == TaskStatusFailure ||
 		(t.Status != TaskStatusSuccess && t.Status != TaskStatusFailure) {

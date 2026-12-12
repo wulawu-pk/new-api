@@ -186,28 +186,17 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 		summary.PlatformsScanned++
 		taskChannelM := make(map[int][]string)
 		taskM := make(map[string]*model.Task)
-		nullTaskIds := make([]int64, 0)
 		for _, task := range tasks {
 			upstreamID := task.GetUpstreamTaskID()
 			if upstreamID == "" {
-				// 统计失败的未完成任务
-				nullTaskIds = append(nullTaskIds, task.ID)
+				summary.NullTasksFailed++
+				if err := failTaskFromPoll(ctx, nil, task, task.Status, "Upstream task not found"); err != nil {
+					logger.LogError(ctx, common.LogText("Fix null task_id task error: %v", err))
+				}
 				continue
 			}
 			taskM[upstreamID] = task
 			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], upstreamID)
-		}
-		if len(nullTaskIds) > 0 {
-			summary.NullTasksFailed += len(nullTaskIds)
-			err := model.TaskBulkUpdateByID(nullTaskIds, map[string]any{
-				"status":   "FAILURE",
-				"progress": "100%",
-			})
-			if err != nil {
-				logger.LogError(ctx, common.LogText("Fix null task_id task error: %v", err))
-			} else {
-				logger.LogInfo(ctx, common.LogText("Fix null task_id task success: %v", nullTaskIds))
-			}
 		}
 		if len(taskChannelM) == 0 {
 			continue
@@ -267,22 +256,15 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 	ch, err := model.CacheGetChannel(channelId)
 	if err != nil {
 		common.SysLog(common.LogText("CacheGetChannel: %v", err))
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
-		var failedIDs []int64
+		var firstErr error
 		for _, upstreamID := range taskIds {
-			if t, ok := taskM[upstreamID]; ok {
-				failedIDs = append(failedIDs, t.ID)
+			if task := taskM[upstreamID]; task != nil {
+				if err := failTaskFromPoll(ctx, nil, task, task.Status, "Failed to get the channel information. Please contact the administrator"); err != nil && firstErr == nil {
+					firstErr = err
+				}
 			}
 		}
-		err = model.TaskBulkUpdateByID(failedIDs, map[string]any{
-			"fail_reason": "Failed to get the channel information. Please contact the administrator",
-			"status":      "FAILURE",
-			"progress":    "100%",
-		})
-		if err != nil {
-			common.SysLog(common.LogText("UpdateSunoTask error: %v", err))
-		}
-		return err
+		return firstErr
 	}
 	proxy := ch.GetSetting().Proxy
 	baseURL := ch.GetBaseURL()
@@ -368,7 +350,7 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		}
 		task.Status = lo.If(parsedStatus != "", parsedStatus).Else(task.Status)
 		task.FailReason = lo.If(responseItem.TaskInfo.Reason != "", responseItem.TaskInfo.Reason).Else(task.FailReason)
-		task.SubmitTime = lo.If(responseItem.SubmitTime != 0, responseItem.SubmitTime).Else(task.SubmitTime)
+		// Submission time is local billing history, including the legacy refund boundary.
 		task.StartTime = lo.If(responseItem.StartTime != 0, responseItem.StartTime).Else(task.StartTime)
 		task.FinishTime = lo.If(responseItem.FinishTime != 0, responseItem.FinishTime).Else(task.FinishTime)
 		if responseItem.TaskInfo.Progress != "" {
@@ -457,20 +439,12 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	}
 	cacheGetChannel, err := model.CacheGetChannel(channelId)
 	if err != nil {
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
-		var failedIDs []int64
 		for _, upstreamID := range taskIds {
-			if t, ok := taskM[upstreamID]; ok {
-				failedIDs = append(failedIDs, t.ID)
+			if task := taskM[upstreamID]; task != nil {
+				if err := failTaskFromPoll(ctx, nil, task, task.Status, "Failed to get the channel information. Please contact the administrator"); err != nil {
+					common.SysLog(common.LogText("UpdateVideoTask error: %v", err))
+				}
 			}
-		}
-		errUpdate := model.TaskBulkUpdateByID(failedIDs, map[string]any{
-			"fail_reason": "Failed to get the channel information. Please contact the administrator",
-			"status":      "FAILURE",
-			"progress":    "100%",
-		})
-		if errUpdate != nil {
-			common.SysLog(common.LogText("UpdateVideoTask error: %v", errUpdate))
 		}
 		return fmt.Errorf("CacheGetChannel failed: %w", err)
 	}
@@ -648,9 +622,18 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 }
 
 func persistTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, from model.TaskStatus, taskResult *relaycommon.TaskInfo) error {
+	if from == model.TaskStatusSuccess || from == model.TaskStatusFailure {
+		return nil
+	}
 	var settle *taskSettlement
 	if task.Status == model.TaskStatusSuccess {
 		settle, _ = completionTaskSettlement(ctx, adaptor, task, taskResult)
+	} else if task.SubmitTime > 0 && task.SubmitTime < model.TaskRefundLegacyCutoff {
+		// Retire legacy billing state with the failure CAS, matching timeout cleanup.
+		task.Quota = 0
+		task.RefundPending = false
+		task.SettlePending = false
+		task.SettleTargetQuota = 0
 	} else {
 		bc := task.PrivateData.BillingContext
 		if bc == nil || (!bc.PerCallBilling && bc.TieredSnapshot == nil) {
@@ -764,6 +747,9 @@ func completionTaskSettlement(ctx context.Context, adaptor TaskPollingAdaptor, t
 }
 
 func adaptorOrTokenSettlement(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) *taskSettlement {
+	if adaptor == nil {
+		return nil
+	}
 	if actualQuota := adaptor.AdjustBillingOnComplete(task, taskResult); actualQuota > 0 {
 		return &taskSettlement{target: actualQuota, reason: common.NewMessage("Adjusted by the channel adaptor")}
 	}

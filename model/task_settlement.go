@@ -41,6 +41,15 @@ func ApplyTaskSettlement(ctx context.Context, task *Task, subscriptionID int) (b
 	}
 	delta := target - task.Quota
 	var token Token
+	if common.RedisEnabled && delta != 0 {
+		if id := task.PrivateData.TokenId; id > 0 {
+			err := DB.WithContext(ctx).First(&token, id).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return false, err
+			}
+		}
+		invalidateTaskBalanceCaches(task.UserId, subscriptionID, token.Key, "settlement")
+	}
 	applied := false
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		claim := tx.Model(&Task{}).
@@ -89,17 +98,26 @@ func ApplyTaskSettlement(ctx context.Context, task *Task, subscriptionID int) (b
 	if err != nil || !applied {
 		return false, err
 	}
-	if common.RedisEnabled && delta != 0 {
-		if subscriptionID == 0 {
-			if err := invalidateUserCache(task.UserId); err != nil {
-				common.SysError(common.LogText("task settlement user cache invalidation failed: %v", err))
-			}
-		}
-		if token.Id != 0 {
-			if err := common.RedisDelKey(getTokenCacheKey(token.Key)); err != nil {
-				common.SysError(common.LogText("task settlement token cache invalidation failed: %v", err))
-			}
-		}
+	if delta != 0 {
+		invalidateTaskBalanceCaches(task.UserId, subscriptionID, token.Key, "settlement")
 	}
 	return true, nil
+}
+
+// invalidateTaskBalanceCaches drops balance snapshots before and after direct
+// transactional updates. Subscription billing only changes the token balance.
+func invalidateTaskBalanceCaches(userID, subscriptionID int, tokenKey, operation string) {
+	if !common.RedisEnabled {
+		return
+	}
+	if subscriptionID == 0 {
+		if err := invalidateUserCache(userID); err != nil {
+			common.SysError(common.LogText("task %s user cache invalidation failed: %v", operation, err))
+		}
+	}
+	if tokenKey != "" {
+		if err := common.RedisDelKey(getTokenCacheKey(tokenKey)); err != nil {
+			common.SysError(common.LogText("task %s token cache invalidation failed: %v", operation, err))
+		}
+	}
 }

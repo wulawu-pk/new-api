@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 type taskPollingFetchAdaptor struct {
@@ -953,6 +955,228 @@ func (a *scriptedBatchPollingAdaptor) ParseBatchResult([]*model.Task, *http.Resp
 		return nil, a.parseErr
 	}
 	return a.results, nil
+}
+
+func TestPollingFailureEntrypointsPersistRefundAndRetry(t *testing.T) {
+	for _, entry := range []string{"missing upstream ID", "batch missing channel", "video missing channel"} {
+		t.Run(entry, func(t *testing.T) {
+			truncate(t)
+			const userID, tokenID, channelID = 710, 710, 710
+			seedUser(t, userID, 10_000)
+			seedToken(t, tokenID, userID, "poll-refund-token", 7_000)
+			task := makeTask(userID, channelID, 1_200, tokenID, BillingSourceWallet, 0)
+			task.TaskID = "poll_refund"
+			task.SubmitTime = time.Now().Unix()
+			if entry == "missing upstream ID" {
+				task.TaskID = ""
+			}
+			require.NoError(t, model.DB.Create(task).Error)
+			previousFactory := GetTaskAdaptorFunc
+			previousTimeout, previousLimit := constant.TaskTimeoutMinutes, constant.TaskQueryLimit
+			constant.TaskTimeoutMinutes, constant.TaskQueryLimit = 0, 100
+			GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor {
+				if entry == "batch missing channel" {
+					return &scriptedBatchPollingAdaptor{}
+				}
+				return &scriptedPollingAdaptor{}
+			}
+			t.Cleanup(func() {
+				GetTaskAdaptorFunc = previousFactory
+				constant.TaskTimeoutMinutes, constant.TaskQueryLimit = previousTimeout, previousLimit
+			})
+
+			const callback = "test:poll_refund_token_failure"
+			terminalClaims, refundAttempts := 0, 0
+			require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+				if task, ok := tx.Statement.Dest.(*model.Task); ok && task.Status == model.TaskStatusFailure && task.RefundPending {
+					terminalClaims++
+				}
+				if tx.Statement.Table == "tokens" {
+					refundAttempts++
+					tx.AddError(errors.New("injected poll refund token failure"))
+				}
+			}))
+			t.Cleanup(func() { _ = model.DB.Callback().Update().Remove(callback) })
+			RunTaskPollingOnce(context.Background(), nil)
+			var persisted model.Task
+			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+			assert.EqualValues(t, model.TaskStatusFailure, persisted.Status)
+			assert.True(t, persisted.RefundPending)
+			assert.Equal(t, 1_200, persisted.Quota)
+			assert.Equal(t, 1, terminalClaims, "the failure CAS must contain the durable refund claim")
+			assert.Equal(t, 1, refundAttempts, "refund is attempted immediately after the CAS")
+			assert.Equal(t, 10_000, getUserQuota(t, userID), "token failure rolls back the wallet credit")
+			assert.Equal(t, 7_000, getTokenRemainQuota(t, tokenID))
+			assert.Zero(t, countLogs(t))
+
+			require.NoError(t, model.DB.Callback().Update().Remove(callback))
+			RunTaskPollingOnce(context.Background(), nil)
+			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+			assert.False(t, persisted.RefundPending)
+			assert.Zero(t, persisted.Quota)
+			assert.Equal(t, 11_200, getUserQuota(t, userID))
+			assert.Equal(t, 8_200, getTokenRemainQuota(t, tokenID))
+			assert.EqualValues(t, 1, countLogs(t))
+			RunTaskPollingOnce(context.Background(), nil)
+			assert.Equal(t, 11_200, getUserQuota(t, userID))
+			assert.Equal(t, 8_200, getTokenRemainQuota(t, tokenID))
+			assert.EqualValues(t, 1, countLogs(t))
+		})
+	}
+}
+
+func TestPollingFailuresHonorLegacyBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		mode         string
+		submitTime   int64
+		upstreamTime int64
+		quota        int
+		wantRefund   bool
+	}{
+		{name: "legacy ordinary failure", submitTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200},
+		{name: "legacy batch failure preserves local time", mode: "batch", submitTime: model.TaskRefundLegacyCutoff - 1, upstreamTime: model.TaskRefundLegacyCutoff + 1, quota: 1_200},
+		{name: "legacy 404", mode: "404", submitTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200},
+		{name: "legacy failure threshold", mode: "threshold", submitTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200},
+		{name: "legacy batch 404", mode: "batch 404", submitTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200},
+		{name: "legacy missing ID", mode: "missing ID", submitTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200},
+		{name: "legacy batch missing channel", mode: "batch missing channel", submitTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200},
+		{name: "legacy video missing channel", mode: "video missing channel", submitTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200},
+		{name: "cutoff is refundable", submitTime: model.TaskRefundLegacyCutoff, quota: 1_200, wantRefund: true},
+		{name: "modern batch preserves local time", mode: "batch", submitTime: model.TaskRefundLegacyCutoff, upstreamTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200, wantRefund: true},
+		{name: "unknown local time is refundable", quota: 1_200, wantRefund: true},
+		{name: "batch unknown local time is refundable", mode: "batch", upstreamTime: model.TaskRefundLegacyCutoff - 1, quota: 1_200, wantRefund: true},
+		{name: "zero quota", submitTime: model.TaskRefundLegacyCutoff, quota: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			const userID, tokenID, channelID = 720, 720, 720
+			seedUser(t, userID, 10_000)
+			seedToken(t, tokenID, userID, "legacy-poll-token", 7_000)
+			if !strings.Contains(tc.mode, "missing channel") {
+				seedTaskPollingChannel(t, channelID, true)
+			}
+			task := makeTask(userID, channelID, tc.quota, tokenID, BillingSourceWallet, 0)
+			task.TaskID, task.SubmitTime = "legacy_poll", tc.submitTime
+			if tc.mode == "missing ID" {
+				task.TaskID = ""
+			}
+			require.NoError(t, model.DB.Create(task).Error)
+			adaptor := &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{Status: model.TaskStatusFailure, Reason: "upstream failed"}}
+			if strings.Contains(tc.mode, "404") {
+				adaptor.statusCode = http.StatusNotFound
+			}
+			if tc.mode == "threshold" {
+				adaptor.statusCode = http.StatusTooManyRequests
+			}
+			batch := &scriptedBatchPollingAdaptor{scriptedPollingAdaptor: *adaptor, results: map[string]*BatchTaskResult{
+				task.GetUpstreamTaskID(): {TaskInfo: *adaptor.parse, SubmitTime: tc.upstreamTime},
+			}}
+			previousFactory := GetTaskAdaptorFunc
+			previousTimeout, previousLimit, previousFailures := constant.TaskTimeoutMinutes, constant.TaskQueryLimit, constant.TaskPollMaxFailures
+			constant.TaskTimeoutMinutes, constant.TaskQueryLimit, constant.TaskPollMaxFailures = 0, 100, 1
+			GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor {
+				if strings.HasPrefix(tc.mode, "batch") {
+					return batch
+				}
+				return adaptor
+			}
+			t.Cleanup(func() {
+				GetTaskAdaptorFunc = previousFactory
+				constant.TaskTimeoutMinutes, constant.TaskQueryLimit, constant.TaskPollMaxFailures = previousTimeout, previousLimit, previousFailures
+			})
+			RunTaskPollingOnce(context.Background(), nil)
+			RunTaskPollingOnce(context.Background(), nil)
+			var persisted model.Task
+			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+			assert.EqualValues(t, model.TaskStatusFailure, persisted.Status)
+			assert.Equal(t, tc.submitTime, persisted.SubmitTime)
+			assert.Zero(t, persisted.Quota, "legacy failures retire quota with the same semantics as timeout failures")
+			assert.False(t, persisted.RefundPending)
+			assert.False(t, persisted.SettlePending)
+			wallet, token, logs := 10_000, 7_000, int64(0)
+			if tc.wantRefund {
+				wallet, token, logs = 11_200, 8_200, 1
+			}
+			assert.Equal(t, wallet, getUserQuota(t, userID))
+			assert.Equal(t, token, getTokenRemainQuota(t, tokenID))
+			assert.Equal(t, logs, countLogs(t))
+		})
+	}
+}
+
+func TestPollingFailureEntrypointsRespectConcurrentTerminalState(t *testing.T) {
+	for _, entry := range []string{"missing ID", "batch missing channel", "video missing channel"} {
+		for _, terminal := range []model.TaskStatus{model.TaskStatusSuccess, model.TaskStatusFailure} {
+			t.Run(entry+"/"+string(terminal), func(t *testing.T) {
+				truncate(t)
+				seedUser(t, 730, 10_000)
+				seedToken(t, 730, 730, "stale-poll-token", 7_000)
+				task := makeTask(730, 730, 1_200, 730, BillingSourceWallet, 0)
+				task.TaskID, task.SubmitTime = "stale_poll", time.Now().Unix()
+				if entry == "missing ID" {
+					task.TaskID = ""
+				}
+				require.NoError(t, model.DB.Create(task).Error)
+				previousFactory := GetTaskAdaptorFunc
+				previousTimeout, previousLimit := constant.TaskTimeoutMinutes, constant.TaskQueryLimit
+				constant.TaskTimeoutMinutes, constant.TaskQueryLimit = 0, 100
+				GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor {
+					if entry == "batch missing channel" {
+						return &scriptedBatchPollingAdaptor{}
+					}
+					return &scriptedPollingAdaptor{}
+				}
+				t.Cleanup(func() {
+					GetTaskAdaptorFunc = previousFactory
+					constant.TaskTimeoutMinutes, constant.TaskQueryLimit = previousTimeout, previousLimit
+				})
+				RunTaskPollingOnce(context.Background(), func(processed, total int) {
+					if processed == 0 {
+						require.NoError(t, model.DB.Model(&model.Task{}).Where("id = ?", task.ID).Updates(map[string]any{
+							"status": terminal, "fail_reason": "concurrent terminal", "progress": "100%", "finish_time": int64(1234),
+						}).Error)
+					}
+				})
+				var persisted model.Task
+				require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+				assert.Equal(t, terminal, persisted.Status)
+				assert.Equal(t, "concurrent terminal", persisted.FailReason)
+				assert.EqualValues(t, 1234, persisted.FinishTime)
+				assert.Equal(t, 1_200, persisted.Quota)
+				assert.False(t, persisted.RefundPending)
+				assert.Equal(t, 10_000, getUserQuota(t, 730))
+				assert.Equal(t, 7_000, getTokenRemainQuota(t, 730))
+				assert.Zero(t, countLogs(t))
+			})
+		}
+	}
+}
+
+func TestPersistTerminalTaskIgnoresTerminalSource(t *testing.T) {
+	for _, from := range []model.TaskStatus{model.TaskStatusSuccess, model.TaskStatusFailure} {
+		for _, target := range []model.TaskStatus{model.TaskStatusSuccess, model.TaskStatusFailure} {
+			t.Run(string(from)+"/"+string(target), func(t *testing.T) {
+				truncate(t)
+				seedUser(t, 740, 10_000)
+				seedToken(t, 740, 740, "terminal-poll-token", 7_000)
+				task := makeTask(740, 740, 1_200, 740, BillingSourceWallet, 0)
+				task.Status, task.SubmitTime = from, time.Now().Unix()
+				require.NoError(t, model.DB.Create(task).Error)
+				task.Status = target
+				require.NoError(t, persistTerminalTask(context.Background(), &scriptedPollingAdaptor{}, task, from, &relaycommon.TaskInfo{Status: string(target)}))
+				var persisted model.Task
+				require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+				assert.Equal(t, from, persisted.Status)
+				assert.Equal(t, 1_200, persisted.Quota)
+				assert.False(t, persisted.RefundPending)
+				assert.False(t, persisted.SettlePending)
+				assert.Equal(t, 10_000, getUserQuota(t, 740))
+				assert.Equal(t, 7_000, getTokenRemainQuota(t, 740))
+				assert.Zero(t, countLogs(t))
+			})
+		}
+	}
 }
 
 func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {

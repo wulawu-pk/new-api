@@ -16,6 +16,15 @@ func ApplyTaskRefund(ctx context.Context, task *Task, subscriptionID int) (bool,
 		return false, err
 	}
 	var token Token
+	if common.RedisEnabled {
+		if id := task.PrivateData.TokenId; id > 0 {
+			err := DB.WithContext(ctx).First(&token, id).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return false, err
+			}
+		}
+		invalidateTaskBalanceCaches(task.UserId, subscriptionID, token.Key, "refund")
+	}
 	var applied bool
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		claim := tx.Model(&Task{}).Where("id = ? AND quota = ?", task.ID, quota).Updates(map[string]any{"quota": 0, "refund_pending": false})
@@ -49,17 +58,6 @@ func ApplyTaskRefund(ctx context.Context, task *Task, subscriptionID int) (bool,
 	if err != nil || !applied {
 		return false, err
 	}
-	if common.RedisEnabled {
-		if subscriptionID == 0 {
-			if err := cacheIncrUserQuota(task.UserId, int64(quota)); err != nil {
-				common.SysError(common.LogText("task refund user cache update failed: %v", err))
-			}
-		}
-		if token.Id != 0 {
-			if _, err := cacheApplyTokenQuotaDelta(token.Id, token.Key, int64(quota)); err != nil {
-				common.SysError(common.LogText("task refund token cache update failed: %v", err))
-			}
-		}
-	}
+	invalidateTaskBalanceCaches(task.UserId, subscriptionID, token.Key, "refund")
 	return true, nil
 }

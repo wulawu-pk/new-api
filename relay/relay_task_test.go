@@ -52,7 +52,6 @@ func setupRelayChannelDB(t *testing.T) *gorm.DB {
 	return database
 }
 
-
 func registerRealtimeFetchTestPlugin(t *testing.T, key string) {
 	t.Helper()
 	source := `
@@ -110,6 +109,62 @@ func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
 	assert.Equal(t, "/v1beta/operations/task-1", request.URL.Path)
 	assert.Equal(t, "saved-key", request.Header.Get("X-API-Key"))
 	assert.Equal(t, "saved-key", request.Header.Get("X-Goog-Api-Key"))
+}
+
+func TestRealtimeFetchPreservesTerminalTask(t *testing.T) {
+	for _, status := range []model.TaskStatus{model.TaskStatusSuccess, model.TaskStatusFailure} {
+		for _, body := range []string{
+			`{"done":false}`,
+			`{"done":true,"error":{"message":"late failure"}}`,
+			`{"done":true}`,
+		} {
+			for _, openAIVideo := range []bool{false, true} {
+				t.Run(string(status)+"/"+body+"/openai="+strconv.FormatBool(openAIVideo), func(t *testing.T) {
+					database := setupRelayChannelDB(t)
+					require.NoError(t, database.AutoMigrate(&model.Task{}, &model.User{}))
+					service.InitHttpClient()
+					requests := make(chan struct{}, 4)
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						requests <- struct{}{}
+						_, _ = w.Write([]byte(body))
+					}))
+					t.Cleanup(server.Close)
+					key := strconv.Itoa(constant.ChannelTypeGemini)
+					registerRealtimeFetchTestPlugin(t, key)
+					channel := &model.Channel{Name: "terminal-task", Type: constant.ChannelTypeGemini, Key: "channel-key", BaseURL: &server.URL}
+					require.NoError(t, database.Create(channel).Error)
+					user := &model.User{Username: "terminal-owner", Quota: 100}
+					require.NoError(t, database.Create(user).Error)
+					task := &model.Task{
+						TaskID: "terminal-task", Platform: constant.TaskPlatform(key), UserId: user.Id,
+						ChannelId: channel.Id, Status: status, Progress: "100%", Quota: 1000,
+						PrivateData: model.TaskPrivateData{ResultURL: "https://example.com/result", UpstreamTaskID: "operations/task-1"},
+					}
+					if status == model.TaskStatusFailure {
+						task.Quota = 0 // The original failure has already been refunded.
+					}
+					require.NoError(t, database.Create(task).Error)
+					original := *task
+
+					for range 2 {
+						assert.Nil(t, tryRealtimeFetch(task, openAIVideo))
+						assert.Equal(t, original, *task)
+					}
+					assert.Empty(t, requests, "terminal tasks must not query the upstream again")
+					var stored model.Task
+					require.NoError(t, database.First(&stored, task.ID).Error)
+					assert.Equal(t, status, stored.Status)
+					assert.Equal(t, original.Quota, stored.Quota)
+					assert.False(t, stored.RefundPending)
+					assert.False(t, stored.SettlePending)
+					assert.Equal(t, original.PrivateData.ResultURL, stored.PrivateData.ResultURL)
+					var storedUser model.User
+					require.NoError(t, database.First(&storedUser, user.Id).Error)
+					assert.Equal(t, 100, storedUser.Quota)
+				})
+			}
+		}
+	}
 }
 
 func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
