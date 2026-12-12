@@ -28,20 +28,22 @@ import (
 // BillingSession 封装单次请求的预扣费/结算/退款生命周期。
 // 实现 relaycommon.BillingSettler 接口。
 type BillingSession struct {
-	relayInfo        *relaycommon.RelayInfo
-	funding          FundingSource
-	preConsumedQuota int  // 实际预扣额度（信任用户可能为 0）
-	tokenConsumed    int  // 令牌额度实际扣减量
-	extraReserved    int  // 发送前补充预扣的额度（订阅退款时需要单独回滚）
-	trusted          bool // 是否命中信任额度旁路
-	fundingSettled   bool // funding.Settle 已成功，资金来源已提交
-	settled          bool // Settle 全部完成（资金 + 令牌）
-	fundingRefunded  bool
-	tokenRefunded    bool
-	extraRefunded    bool
-	refundInProgress bool
-	lang             string // 请求声明的语言，为空表示未声明
-	mu               sync.Mutex
+	relayInfo         *relaycommon.RelayInfo
+	funding           FundingSource
+	preConsumedQuota  int  // 实际预扣额度（信任用户可能为 0）
+	tokenConsumed     int  // 令牌额度实际扣减量
+	extraReserved     int  // 发送前补充预扣的额度（订阅退款时需要单独回滚）
+	trusted           bool // 是否命中信任额度旁路
+	fundingSettled    bool // funding.Settle 已成功，资金来源已提交
+	settled           bool // Settle 全部完成（资金 + 令牌）
+	fundingRefunded   bool
+	tokenRefunded     bool
+	extraRefunded     bool
+	refundInProgress  bool
+	compensationIDs   []int
+	compensationDelta int
+	lang              string // 请求声明的语言，为空表示未声明
+	mu                sync.Mutex
 }
 
 // Settle 根据实际消耗额度进行结算。
@@ -53,6 +55,28 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	if s.settled {
 		return nil
 	}
+	if len(s.compensationIDs) > 0 {
+		if actualQuota-s.preConsumedQuota != s.compensationDelta {
+			return fmt.Errorf("settlement amount changed after compensation was recorded")
+		}
+		for _, id := range s.compensationIDs {
+			if _, err := model.ApplyBillingCompensation(id); err != nil {
+				return err
+			}
+			var entry model.BillingCompensation
+			if err := model.DB.First(&entry, id).Error; err != nil {
+				return err
+			}
+			if entry.Status != "completed" {
+				return fmt.Errorf("billing compensation %d is %s", id, entry.Status)
+			}
+		}
+		if s.funding.Source() == BillingSourceSubscription {
+			s.relayInfo.SubscriptionPostDelta += int64(actualQuota - s.preConsumedQuota)
+		}
+		s.settled = true
+		return nil
+	}
 	delta := actualQuota - s.preConsumedQuota
 	if delta == 0 {
 		s.settled = true
@@ -62,6 +86,13 @@ func (s *BillingSession) Settle(actualQuota int) error {
 		if err := s.funding.Settle(delta); err != nil {
 			common.SysError(common.LogText("billing settlement failed (userId=%d, tokenId=%d, amount=%d, leg=funding): %s",
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, err.Error()))
+			legs := []string{"funding"}
+			if !s.relayInfo.IsPlayground {
+				legs = append(legs, "token")
+			}
+			if s.recordCompensations("settle", delta, err, legs...) {
+				s.fundingSettled = true
+			}
 			return err
 		}
 		s.fundingSettled = true
@@ -78,6 +109,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 		if tokenErr != nil {
 			common.SysError(common.LogText("billing settlement failed (userId=%d, tokenId=%d, amount=%d, leg=token): %s",
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
+			s.recordCompensations("settle", delta, tokenErr, "token")
 			return tokenErr
 		}
 	}
@@ -115,9 +147,26 @@ func (s *BillingSession) Refund(c *gin.Context) {
 
 	gopool.Go(func() {
 		if !fundingDone {
-			if err := funding.Refund(); err != nil {
+			var err error
+			if sub, ok := funding.(*SubscriptionFunding); ok {
+				if sub.preConsumed > 0 {
+					err = refundWithRetry(func() error { return model.RefundBillingSubscription(sub.requestId, sub.subscriptionId, sub.userId) })
+				}
+			} else {
+				err = funding.Refund()
+			}
+			if err != nil {
 				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=funding): %s",
 					userId, tokenId, s.preConsumedQuota, err.Error()))
+				s.mu.Lock()
+				amount := s.preConsumedQuota
+				if sub, ok := funding.(*SubscriptionFunding); ok {
+					amount = int(sub.preConsumed)
+				}
+				if s.recordCompensations("refund", -amount, err, "funding") {
+					s.fundingRefunded = true
+				}
+				s.mu.Unlock()
 			} else {
 				s.mu.Lock()
 				s.fundingRefunded = true
@@ -128,6 +177,11 @@ func (s *BillingSession) Refund(c *gin.Context) {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
 				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=subscription_extra): %s",
 					userId, tokenId, extraReserved, err.Error()))
+				s.mu.Lock()
+				if s.recordCompensations("refund", -extraReserved, err, "subscription_extra") {
+					s.extraRefunded = true
+				}
+				s.mu.Unlock()
 			} else {
 				s.mu.Lock()
 				s.extraRefunded = true
@@ -138,6 +192,11 @@ func (s *BillingSession) Refund(c *gin.Context) {
 			if err := model.IncreaseTokenQuota(tokenId, tokenKey, tokenConsumed); err != nil {
 				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=token): %s",
 					userId, tokenId, tokenConsumed, err.Error()))
+				s.mu.Lock()
+				if s.recordCompensations("refund", -tokenConsumed, err, "token") {
+					s.tokenRefunded = true
+				}
+				s.mu.Unlock()
 			} else {
 				s.mu.Lock()
 				s.tokenRefunded = true
@@ -259,6 +318,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
 				common.SysLog(common.LogText("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
 					s.relayInfo.UserId, s.relayInfo.TokenId, s.tokenConsumed, err.Error(), rollbackErr.Error()))
+				s.recordCompensations("refund", -s.tokenConsumed, rollbackErr, "token")
 			}
 			s.tokenConsumed = 0
 		}
@@ -332,12 +392,14 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 	case *WalletFunding:
 		if err := model.IncreaseUserQuota(funding.userId, delta, false); err != nil {
 			common.SysLog(common.LogText("error rolling back wallet funding reserve: %s", err.Error()))
-		} else {
-			funding.consumed -= delta
+			s.recordCompensations("refund", -delta, err, "funding")
 		}
+		// 失败的补充预扣由补偿记录或人工对账负责，整笔退款只退成功预扣的部分。
+		funding.consumed -= delta
 	case *SubscriptionFunding:
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
 			common.SysLog(common.LogText("error rolling back subscription funding reserve: %s", err.Error()))
+			s.recordCompensations("refund", -delta, err, "subscription_extra")
 		}
 	}
 }

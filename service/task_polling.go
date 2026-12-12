@@ -134,9 +134,6 @@ type TaskPollSummary struct {
 // adaptor factory has not been wired yet, to avoid a nil call during startup.
 func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) TaskPollSummary {
 	summary := TaskPollSummary{}
-	if GetTaskAdaptorFunc == nil {
-		return summary
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -151,6 +148,19 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			break
 		}
 		RefundTaskQuota(ctx, task, task.FailReason)
+	}
+	var settlements []*model.Task
+	if err := model.DB.WithContext(ctx).Where("settle_pending = ?", true).Order("id").Find(&settlements).Error; err != nil {
+		logger.LogError(ctx, common.LogText("failed to load pending task settlements: %v", err))
+	}
+	for _, task := range settlements {
+		if ctx.Err() != nil {
+			break
+		}
+		RecalculateTaskQuota(ctx, task, task.SettleTargetQuota, common.NewMessage("Adjusted by the channel adaptor"))
+	}
+	if GetTaskAdaptorFunc == nil {
+		return summary
 	}
 	sweepTimedOutTasks(ctx)
 	allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
@@ -638,23 +648,27 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 }
 
 func persistTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, from model.TaskStatus, taskResult *relaycommon.TaskInfo) error {
-	var settle func()
-	if task.Status == model.TaskStatusFailure {
+	var settle *taskSettlement
+	if task.Status == model.TaskStatusSuccess {
+		settle, _ = completionTaskSettlement(ctx, adaptor, task, taskResult)
+	} else {
 		bc := task.PrivateData.BillingContext
 		if bc == nil || (!bc.PerCallBilling && bc.TieredSnapshot == nil) {
 			settle = adaptorOrTokenSettlement(ctx, adaptor, task, taskResult)
 		}
 		task.RefundPending = settle == nil && task.Quota > 0
 	}
+	if settle != nil {
+		task.SettlePending = true
+		task.SettleTargetQuota = settle.target
+	}
 	won, err := task.UpdateWithStatus(from)
 	if err != nil || !won {
 		return err
 	}
 	perfmetrics.RecordTaskResult(task, taskResult)
-	if task.Status == model.TaskStatusSuccess {
-		settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
-	} else if settle != nil {
-		settle()
+	if settle != nil {
+		settle.apply(ctx, task)
 	} else if task.RefundPending {
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}
@@ -695,49 +709,63 @@ func truncateBase64(s string) string {
 	return s[:maxKeep] + "..."
 }
 
+type taskSettlement struct {
+	target int
+	reason *common.Message
+	clamps []*common.QuotaClamp
+}
+
+func (s *taskSettlement) apply(ctx context.Context, task *model.Task) {
+	RecalculateTaskQuota(ctx, task, s.target, s.reason, s.clamps...)
+}
+
 // settleTaskBillingOnComplete 任务完成时的统一计费调整。
 // 返回 true 表示用量结算路径已接管最终计费；失败任务仅在返回 false 时补做全额退款。
 // 优先级：1. tiered snapshot → 2. adaptor 调整 → 3. token 重算。
 //
 // 表达式求值失败会保留预扣额度，因此也视为已接管，避免错误全退。
 func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) bool {
+	settle, handled := completionTaskSettlement(ctx, adaptor, task, taskResult)
+	if settle != nil {
+		settle.apply(ctx, task)
+	}
+	return handled
+}
+
+func completionTaskSettlement(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) (*taskSettlement, bool) {
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredSnapshot != nil {
 		// 用量表达式结算只适用于成功任务；失败任务由调用方全额退款。
 		if task.Status == model.TaskStatusFailure {
-			return false
+			return nil, false
 		}
 		result, usageFacts, err := EvaluateTaskCompletionUsage(bc.TieredSnapshot, taskResult.UsageFacts)
 		if err != nil {
 			logger.LogWarn(ctx, common.LogText("task %s expression settlement failed, keeping the pre-consumed quota: %v", task.TaskID, err))
-			return true
+			return nil, true
 		}
 		if result.Clamp != nil {
 			logger.LogWarn(ctx, common.LogText("task %s expression settlement quota was clamped: %+v", task.TaskID, result.Clamp))
 		}
 		bc.TieredSnapshot.UsageFacts = usageFacts
 		bc.TieredSnapshot.EstimatedTier = result.MatchedTier
-		RecalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, common.NewMessage("Settled by the task usage expression"), result.Clamp)
-		return true
+		return &taskSettlement{target: result.ActualQuotaAfterGroup, reason: common.NewMessage("Settled by the task usage expression"), clamps: []*common.QuotaClamp{result.Clamp}}, true
 	}
 	// 按次计费的成功任务保持预扣；失败任务由调用方全额退款。
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
 		logger.LogInfo(ctx, common.LogText("task %s is billed per request, skipping difference settlement", task.TaskID))
-		return false
+		return nil, false
 	}
 	// 优先让 adaptor 决定最终额度。
 	settle := adaptorOrTokenSettlement(ctx, adaptor, task, taskResult)
 	if settle == nil {
-		return false
+		return nil, false
 	}
-	settle()
-	return true
+	return settle, true
 }
 
-func adaptorOrTokenSettlement(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) func() {
+func adaptorOrTokenSettlement(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) *taskSettlement {
 	if actualQuota := adaptor.AdjustBillingOnComplete(task, taskResult); actualQuota > 0 {
-		return func() {
-			RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("Adjusted by the channel adaptor"))
-		}
+		return &taskSettlement{target: actualQuota, reason: common.NewMessage("Adjusted by the channel adaptor")}
 	}
 	// 回退到 token 重算。
 	tokens := taskResult.TotalTokens
