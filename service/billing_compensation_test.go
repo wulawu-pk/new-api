@@ -205,6 +205,83 @@ func TestBillingCompensationMultipleReserveRollbacksHaveDistinctKeys(t *testing.
 	require.Equal(t, 100, user.Quota)
 }
 
+func TestBillingCompensationCommittedRollbacksAreNotRepeated(t *testing.T) {
+	for _, path := range []string{"preconsume_token", "reserve_wallet", "reserve_subscription"} {
+		t.Run(path, func(t *testing.T) {
+			setupBillingCompensationDB(t)
+			user := model.User{Username: "committed-rollback", Quota: 100}
+			require.NoError(t, model.DB.Create(&user).Error)
+			token := model.Token{UserId: user.Id, Key: "committed-rollback", RemainQuota: 100}
+			require.NoError(t, model.DB.Create(&token).Error)
+			sub := model.UserSubscription{UserId: user.Id, AmountTotal: 100}
+			require.NoError(t, model.DB.Create(&sub).Error)
+			info := &relaycommon.RelayInfo{RequestId: "committed-rollback", UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, SubscriptionId: sub.Id}
+			var funding FundingSource = &WalletFunding{userId: user.Id}
+			fundingTable := "users"
+			kind, leg := "reserve_rollback", "funding"
+			if path == "preconsume_token" {
+				funding = failingPreConsumeFunding{}
+				fundingTable, kind, leg = "tokens", "preconsume_rollback", "token"
+			}
+			if path == "reserve_subscription" {
+				funding = &SubscriptionFunding{userId: user.Id, requestId: info.RequestId, subscriptionId: sub.Id}
+				fundingTable, leg = "user_subscriptions", "subscription_extra"
+			}
+			session := &BillingSession{relayInfo: info, funding: funding}
+			originalDB := model.DB
+			sqlDB, err := model.DB.DB()
+			require.NoError(t, err)
+			pool := &billingCommitResponsePool{DB: sqlDB}
+			pool.failed.Store(true)
+			model.DB = model.DB.Session(&gorm.Session{NewDB: true, Context: context.Background()})
+			model.DB.Statement.ConnPool = pool
+			callback := "test:committed-rollback"
+			updates := 0
+			require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register(callback, func(db *gorm.DB) {
+				if db.Statement.Table == fundingTable {
+					updates++
+					if updates == 2 {
+						pool.failed.Store(false)
+					}
+				}
+				if path != "preconsume_token" && db.Statement.Table == "tokens" {
+					db.AddError(errors.New("token reserve rejected"))
+				}
+			}))
+			if path == "preconsume_token" {
+				ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+				require.NotNil(t, session.preConsume(ctx, 10))
+			} else {
+				require.Error(t, session.ReserveBeforeSubmit(10))
+			}
+			require.NoError(t, model.DB.Callback().Update().Remove(callback))
+			model.DB = originalDB
+			var entries []model.BillingCompensation
+			require.NoError(t, model.DB.Find(&entries).Error)
+			require.Len(t, entries, 1)
+			require.Equal(t, kind, entries[0].Kind)
+			require.Equal(t, leg, entries[0].Leg)
+			require.Contains(t, entries[0].LastError, "after successful commit")
+			expectedKey := "committed-rollback:" + kind + ":" + leg + ":1"
+			if path == "preconsume_token" {
+				expectedKey = "committed-rollback:preconsume_rollback:token:wallet"
+			}
+			require.Equal(t, expectedKey, entries[0].IdemKey)
+			require.NoError(t, RunBillingCompensationOnce(context.Background()))
+			require.NoError(t, RunBillingCompensationOnce(context.Background()))
+			require.NoError(t, model.DB.First(&user, user.Id).Error)
+			require.NoError(t, model.DB.First(&token, token.Id).Error)
+			require.NoError(t, model.DB.First(&sub, sub.Id).Error)
+			require.Equal(t, 100, user.Quota)
+			require.Equal(t, 100, token.RemainQuota)
+			require.Zero(t, token.UsedQuota)
+			require.Zero(t, sub.AmountUsed)
+			require.NoError(t, model.DB.First(&entries[0], entries[0].Id).Error)
+			require.Equal(t, "completed", entries[0].Status)
+		})
+	}
+}
+
 func TestBillingLedgerCleanupOnlySchedulesExpiredUnprotectedRows(t *testing.T) {
 	setupBillingCompensationDB(t)
 	handler := billingLedgerCleanupHandler{}
