@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -61,6 +63,16 @@ func TestBillingLedgerCommitResponseFailure(t *testing.T) {
 			if leg == "token" {
 				entry.Leg = "token"
 			}
+			cache := miniredis.RunT(t)
+			oldRDB := common.RDB
+			client := redis.NewClient(&redis.Options{Addr: cache.Addr()})
+			common.RDB, common.RedisEnabled = client, true
+			t.Cleanup(func() { common.RDB = oldRDB; _ = client.Close() })
+			cacheKey := getUserCacheKey(user.Id)
+			if leg == "token" {
+				cacheKey = getTokenCacheKey(token.Key)
+			}
+			cache.Set(cacheKey, "stale quota")
 			originalDB := DB
 			sqlDB, err := DB.DB()
 			require.NoError(t, err)
@@ -69,6 +81,9 @@ func TestBillingLedgerCommitResponseFailure(t *testing.T) {
 			err = ApplyBillingLedger(&entry)
 			DB = originalDB
 			require.ErrorIs(t, err, errBillingLedgerCommitResponse)
+			if leg != "subscription" {
+				assert.False(t, cache.Exists(cacheKey), "uncertain commit must also invalidate cached quota")
+			}
 			// Replay uses the same persisted key despite the failed commit acknowledgement.
 			require.NoError(t, ApplyBillingLedger(&entry))
 			switch leg {
@@ -110,6 +125,23 @@ func TestBillingLedgerConcurrentSameKey(t *testing.T) {
 	var count int64
 	require.NoError(t, DB.Model(&BillingLedger{}).Count(&count).Error)
 	assert.EqualValues(t, 1, count)
+}
+
+func TestBillingLedgerDuplicateMatchedRowsDoesNotConsumeAgain(t *testing.T) {
+	setupBillingLedgerTest(t)
+	user := createReserveTestUser(t, 100)
+	callback := "test:ledger-client-found-rows"
+	require.NoError(t, DB.Callback().Create().After("gorm:create").Register(callback, func(db *gorm.DB) {
+		if db.Statement.Table == "billing_ledgers" && db.Error == nil && db.RowsAffected == 0 {
+			// MySQL CLIENT_FOUND_ROWS reports its duplicate-key no-op as a match.
+			db.RowsAffected = 1
+		}
+	}))
+	t.Cleanup(func() { _ = DB.Callback().Create().Remove(callback) })
+	for range 2 {
+		require.NoError(t, ApplyBillingLedger(&BillingLedger{IdemKey: "matched:settle:funding", UserId: user.Id, FundingSource: "wallet", Leg: "funding", Kind: "settle", Amount: 30}))
+	}
+	assert.Equal(t, 70, getUserQuotaFromDB(t, user.Id))
 }
 
 func TestBillingLedgerQuotaLegs(t *testing.T) {
@@ -242,8 +274,7 @@ func TestBillingLedgerCleanupMissingCompensationKey(t *testing.T) {
 
 func TestBillingLedgerMigrationCleanup(t *testing.T) {
 	setupBillingLedgerTest(t)
-	// Use the persisted schema without depending on the compensation model's new field.
-	require.NoError(t, DB.Exec("CREATE TABLE billing_compensations (id integer PRIMARY KEY, idem_key varchar(191), status varchar(32))").Error)
+	require.NoError(t, DB.AutoMigrate(&BillingCompensation{}))
 	cutoff := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for _, key := range []string{"expired", "boundary", "fresh", "pending", "processing", "manual", "completed"} {
 		created := cutoff.Add(-time.Second)
@@ -256,7 +287,7 @@ func TestBillingLedgerMigrationCleanup(t *testing.T) {
 		require.NoError(t, DB.Create(&BillingLedger{IdemKey: key, CreatedAt: created}).Error)
 	}
 	for _, status := range []string{"pending", "processing", "manual", "completed"} {
-		require.NoError(t, DB.Exec("INSERT INTO billing_compensations (idem_key,status) VALUES (?, ?)", status, status).Error)
+		require.NoError(t, DB.Create(&BillingCompensation{IdemKey: status, Status: status}).Error)
 	}
 	for range 2 {
 		require.NoError(t, DB.AutoMigrate(&BillingLedger{}))

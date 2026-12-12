@@ -42,16 +42,18 @@ func ApplyBillingLedger(entry *BillingLedger) error {
 		tokenKey = entry.TokenKey
 		return nil
 	})
+	// Even a failed commit acknowledgement may follow a committed quota write.
+	// Invalidating after the transaction returns also covers that outcome.
+	var cacheErr error
+	if tokenKey != "" {
+		cacheErr = invalidateTokenCacheForMutation(tokenKey)
+	} else if entry.Leg != "token" && entry.FundingSource == "wallet" {
+		cacheErr = invalidateUserCache(entry.UserId)
+	}
 	if err != nil {
 		return err
 	}
-	if tokenKey != "" {
-		return invalidateTokenCacheForMutation(tokenKey)
-	}
-	if entry.FundingSource == "wallet" {
-		return invalidateUserCache(entry.UserId)
-	}
-	return nil
+	return cacheErr
 }
 
 // applyBillingLedgerTx inserts the ledger row and changes the matching quota in tx.
@@ -67,7 +69,9 @@ func applyBillingLedgerTx(tx *gorm.DB, entry *BillingLedger) error {
 		return result.Error
 	}
 	*entry = row
-	if result.RowsAffected == 0 {
+	// MySQL CLIENT_FOUND_ROWS reports one matched row for the driver's
+	// duplicate-key no-op. Only a new insert receives an auto-generated ID.
+	if result.RowsAffected == 0 || row.Id == 0 {
 		var existing BillingLedger
 		if err := tx.Where("idem_key = ?", entry.IdemKey).First(&existing).Error; err != nil {
 			return err

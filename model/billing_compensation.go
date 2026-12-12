@@ -86,9 +86,6 @@ func ApplyBillingCompensation(id int) (bool, error) {
 		applied = true
 		return nil
 	})
-	if err != nil {
-		return false, err
-	}
 	if applied {
 		var cacheErr error
 		if entry.Leg == "token" {
@@ -99,6 +96,9 @@ func ApplyBillingCompensation(id int) (bool, error) {
 		if cacheErr != nil {
 			common.SysError(common.LogText("billing compensation cache invalidation failed (id=%d, userId=%d, tokenId=%d): %s", id, entry.UserId, entry.TokenId, cacheErr.Error()))
 		}
+	}
+	if err != nil {
+		return false, err
 	}
 	return applied, nil
 }
