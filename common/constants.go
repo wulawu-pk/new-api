@@ -171,6 +171,9 @@ var BatchUpdateInterval int
 
 var RelayTimeout int // unit is second
 
+var MediaFetchTimeout = 120      // unit is second
+var MediaFetchHeaderTimeout = 30 // unit is second
+
 var RelayIdleConnTimeout int // unit is second
 
 // RelayResponseHeaderTimeout limits how long the relay transport waits for the

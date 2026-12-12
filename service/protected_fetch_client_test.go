@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,6 +66,275 @@ func mustParseURL(t *testing.T, rawURL string) *url.URL {
 	parsedURL, err := url.Parse(rawURL)
 	require.NoError(t, err)
 	return parsedURL
+}
+
+func TestMediaFetchInboundCancellation(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	originalClient, originalWorker := mediaFetchHTTPClient, system_setting.WorkerUrl
+	t.Cleanup(func() {
+		mediaFetchHTTPClient, system_setting.WorkerUrl = originalClient, originalWorker
+	})
+	system_setting.WorkerUrl = ""
+	system_setting.GetFetchSetting().AllowPrivateIp = true
+	system_setting.GetFetchSetting().AllowedPorts = nil
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(time.Second):
+			w.Header().Set("Content-Type", "image/jpeg")
+		}
+	}))
+	defer server.Close()
+	mediaFetchHTTPClient = newProtectedFetchHTTPClientWithProxy(nil,
+		func(ctx context.Context, network, address string) (net.Conn, error) {
+
+			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		}, nil, func(*http.Request) (*url.URL, error) { return nil, nil })
+	defer mediaFetchHTTPClient.CloseIdleConnections()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	_, err := GetFileTypeFromUrl(c, server.URL+"/media")
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+type cancelOnReadBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (body *cancelOnReadBody) Read(p []byte) (int, error) {
+	body.cancel()
+	return body.ReadCloser.Read(p)
+}
+
+type cancelOnBodyReadTransport struct {
+	http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (transport cancelOnBodyReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	response, err := transport.RoundTripper.RoundTrip(req)
+	if err == nil {
+		response.Body = &cancelOnReadBody{ReadCloser: response.Body, cancel: transport.cancel}
+	}
+	return response, err
+}
+
+func TestMediaFetchBodyCancellation(t *testing.T) {
+	for _, worker := range []bool{false, true} {
+		for _, mime := range []bool{false, true} {
+			t.Run(fmt.Sprintf("worker=%t/mime=%t", worker, mime), func(t *testing.T) {
+				configureSSRFTestFetchSetting(t)
+				fetch := system_setting.GetFetchSetting()
+				fetch.AllowPrivateIp, fetch.AllowedPorts = true, nil
+				originalMedia, originalWorkerClient := mediaFetchHTTPClient, mediaWorkerHTTPClient
+				originalWorker, originalAllow := system_setting.WorkerUrl, system_setting.WorkerAllowHttpImageRequestEnabled
+				t.Cleanup(func() {
+					mediaFetchHTTPClient, mediaWorkerHTTPClient = originalMedia, originalWorkerClient
+					system_setting.WorkerUrl, system_setting.WorkerAllowHttpImageRequestEnabled = originalWorker, originalAllow
+				})
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/octet-stream")
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+
+					select {
+					case <-r.Context().Done():
+					case <-time.After(time.Second):
+					}
+				}))
+				defer server.Close()
+				mediaFetchHTTPClient = newProtectedFetchHTTPClientWithProxy(nil,
+					func(ctx context.Context, network, address string) (net.Conn, error) {
+						return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+					}, nil, func(*http.Request) (*url.URL, error) { return nil, nil })
+				defer mediaFetchHTTPClient.CloseIdleConnections()
+				mediaWorkerHTTPClient = server.Client()
+				system_setting.WorkerUrl = ""
+				if worker {
+					system_setting.WorkerUrl = server.URL
+					system_setting.WorkerAllowHttpImageRequestEnabled = true
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+				mediaFetchHTTPClient.Transport = cancelOnBodyReadTransport{mediaFetchHTTPClient.Transport, cancel}
+				mediaWorkerHTTPClient.Transport = cancelOnBodyReadTransport{mediaWorkerHTTPClient.Transport, cancel}
+				var err error
+				if mime {
+					_, err = GetFileTypeFromUrl(c, server.URL+"/media")
+				} else {
+					_, err = loadFromURL(c, server.URL+"/media")
+				}
+				require.ErrorIs(t, err, context.Canceled)
+			})
+		}
+	}
+}
+
+func TestMediaFetchTimeouts(t *testing.T) {
+	for _, worker := range []bool{false, true} {
+		for _, slowBody := range []bool{false, true} {
+			t.Run(fmt.Sprintf("worker=%t/slowBody=%t", worker, slowBody), func(t *testing.T) {
+				configureSSRFTestFetchSetting(t)
+				fetch := system_setting.GetFetchSetting()
+				fetch.AllowPrivateIp, fetch.AllowedPorts = true, nil
+				originalMedia, originalWorkerClient := mediaFetchHTTPClient, mediaWorkerHTTPClient
+				originalWorker, originalAllow := system_setting.WorkerUrl, system_setting.WorkerAllowHttpImageRequestEnabled
+				originalTimeout := common.MediaFetchTimeout
+				t.Cleanup(func() {
+					mediaFetchHTTPClient, mediaWorkerHTTPClient = originalMedia, originalWorkerClient
+					system_setting.WorkerUrl, system_setting.WorkerAllowHttpImageRequestEnabled = originalWorker, originalAllow
+					common.MediaFetchTimeout = originalTimeout
+				})
+				common.MediaFetchTimeout = 1
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if slowBody {
+						_, _ = io.Copy(io.Discard, r.Body)
+						w.WriteHeader(http.StatusOK)
+						w.(http.Flusher).Flush()
+					}
+					select {
+					case <-r.Context().Done():
+					case <-time.After(3 * time.Second):
+					}
+				}))
+				defer server.Close()
+				mediaFetchHTTPClient = newProtectedFetchHTTPClientWithProxy(nil,
+					func(ctx context.Context, network, address string) (net.Conn, error) {
+						return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+					}, nil, func(*http.Request) (*url.URL, error) { return nil, nil })
+				defer mediaFetchHTTPClient.CloseIdleConnections()
+				mediaFetchHTTPClient.Transport.(*ssrfProtectedRoundTripper).responseHeaderTimeout = 50 * time.Millisecond
+				workerTransport := http.DefaultTransport.(*http.Transport).Clone()
+				workerTransport.ResponseHeaderTimeout = 50 * time.Millisecond
+				mediaWorkerHTTPClient = &http.Client{Transport: workerTransport}
+				defer mediaWorkerHTTPClient.CloseIdleConnections()
+				system_setting.WorkerUrl = ""
+				if worker {
+					system_setting.WorkerUrl = server.URL
+					system_setting.WorkerAllowHttpImageRequestEnabled = true
+				}
+				start := time.Now()
+				response, err := DoDownloadRequest(server.URL + "/media")
+				if slowBody {
+					require.NoError(t, err)
+					defer response.Body.Close()
+					_, err = io.ReadAll(response.Body)
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+				} else {
+					require.ErrorContains(t, err, "timeout awaiting response headers")
+				}
+				require.Less(t, time.Since(start), 2*time.Second)
+			})
+		}
+	}
+}
+
+func TestMediaFetchPolicyAndBodyLifetime(t *testing.T) {
+	cases := []struct {
+		name                  string
+		total, header, relay  int
+		wantTotal, wantHeader time.Duration
+	}{
+		{"defaults", 120, 30, 0, 120 * time.Second, 30 * time.Second},
+		{"overrides", 5, 2, 0, 5 * time.Second, 2 * time.Second},
+		{"zero", 0, 0, 0, 120 * time.Second, 30 * time.Second},
+		{"negative", -1, -1, -1, 120 * time.Second, 30 * time.Second},
+		{"overflow", maxTimeoutSeconds + 1, maxTimeoutSeconds + 1, 0, 120 * time.Second, 30 * time.Second},
+		{"shorter_relay", 5, 2, 1, time.Second, 2 * time.Second},
+		{"longer_relay", 5, 2, 10, 5 * time.Second, 2 * time.Second},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			configureSSRFTestFetchSetting(t)
+			fetch := system_setting.GetFetchSetting()
+			fetch.AllowPrivateIp, fetch.AllowedPorts = true, nil
+			originalTotal, originalHeader, originalRelay := common.MediaFetchTimeout, common.MediaFetchHeaderTimeout, common.RelayTimeout
+			originalClient, originalProtected := httpClient, ssrfProtectedHTTPClient
+			originalMedia, originalMediaWorker := mediaFetchHTTPClient, mediaWorkerHTTPClient
+			originalWorker := system_setting.WorkerUrl
+			t.Cleanup(func() {
+				httpClient.CloseIdleConnections()
+				ssrfProtectedHTTPClient.CloseIdleConnections()
+				mediaFetchHTTPClient.CloseIdleConnections()
+				mediaWorkerHTTPClient.CloseIdleConnections()
+				common.MediaFetchTimeout, common.MediaFetchHeaderTimeout, common.RelayTimeout = originalTotal, originalHeader, originalRelay
+				httpClient, ssrfProtectedHTTPClient = originalClient, originalProtected
+				mediaFetchHTTPClient, mediaWorkerHTTPClient = originalMedia, originalMediaWorker
+				system_setting.WorkerUrl = originalWorker
+				ResetProxyClientCache()
+			})
+			common.MediaFetchTimeout, common.MediaFetchHeaderTimeout, common.RelayTimeout = tc.total, tc.header, tc.relay
+			system_setting.WorkerUrl = ""
+			InitHttpClient()
+			require.Equal(t, tc.wantTotal, mediaFetchHTTPClient.Timeout)
+			require.Equal(t, tc.wantTotal, mediaWorkerHTTPClient.Timeout)
+			require.Zero(t, ssrfProtectedHTTPClient.Transport.(*ssrfProtectedRoundTripper).transportFor(nil).ResponseHeaderTimeout)
+			require.Equal(t, time.Duration(tc.relay)*time.Second, GetSSRFProtectedHTTPClient().Timeout)
+			require.Equal(t, tc.wantHeader, mediaWorkerHTTPClient.Transport.(*http.Transport).ResponseHeaderTimeout)
+			transport := mediaFetchHTTPClient.Transport.(*ssrfProtectedRoundTripper)
+			require.Equal(t, tc.wantHeader, transport.transportFor(nil).ResponseHeaderTimeout)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, "media")
+			}))
+			defer server.Close()
+			// Inject the local dial target while preserving the protected transport.
+			transport.transportFor(nil).DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+			}
+			transport.proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+			response, err := DoDownloadRequest(server.URL)
+			require.NoError(t, err)
+			defer response.Body.Close()
+			deadline, ok := response.Request.Context().Deadline()
+			require.True(t, ok)
+			require.WithinDuration(t, time.Now().Add(tc.wantTotal), deadline, time.Second)
+			require.NoError(t, response.Request.Context().Err())
+			data, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.Equal(t, "media", string(data))
+			require.NoError(t, response.Body.Close())
+			require.ErrorIs(t, response.Request.Context().Err(), context.Canceled)
+		})
+	}
+}
+
+func TestWorkerRequestKeepsGeneralClientPolicy(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	fetch := system_setting.GetFetchSetting()
+	fetch.AllowPrivateIp, fetch.AllowedPorts = true, nil
+	originalClient, originalMedia := httpClient, mediaWorkerHTTPClient
+	originalWorker, originalAllow := system_setting.WorkerUrl, system_setting.WorkerAllowHttpImageRequestEnabled
+	t.Cleanup(func() {
+		httpClient, mediaWorkerHTTPClient = originalClient, originalMedia
+		system_setting.WorkerUrl, system_setting.WorkerAllowHttpImageRequestEnabled = originalWorker, originalAllow
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, "notification")
+	}))
+	defer server.Close()
+	httpClient = server.Client()
+	mediaWorkerHTTPClient = &http.Client{Timeout: time.Nanosecond}
+	system_setting.WorkerUrl, system_setting.WorkerAllowHttpImageRequestEnabled = server.URL, true
+	response, err := DoWorkerRequest(&WorkerRequest{URL: server.URL, Method: http.MethodPost})
+	require.NoError(t, err)
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.Equal(t, "notification", string(data))
 }
 
 func TestProtectedFetchDialerRejectsPrivateReboundAddress(t *testing.T) {
