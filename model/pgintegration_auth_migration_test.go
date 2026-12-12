@@ -115,6 +115,7 @@ func TestPGMigrationRC4746(t *testing.T) {
 				require.NoError(t, db.Migrator().DropColumn(&Task{}, "SettleTargetQuota"))
 				require.NoError(t, db.Migrator().DropColumn(&TwoFA{}, "LastUsedStep"))
 				assert.False(t, db.Migrator().HasTable(&BillingCompensation{}))
+				assert.False(t, db.Migrator().HasTable(&BillingLedger{}))
 				task := Task{TaskID: "legacy-task", UserId: 123, ChannelId: 7, Quota: 100,
 					Status: TaskStatusFailure, RefundPending: true, Group: "legacy",
 					Properties:  Properties{OriginModelName: "legacy-model"},
@@ -142,6 +143,7 @@ func TestPGMigrationRC4746(t *testing.T) {
 				{&Task{}, "SettlePending"}, {&Task{}, "RefundPending"}, {&Task{}, "TaskID"},
 				{&TwoFA{}, "UserId"}, {&TwoFA{}, "DeletedAt"},
 				{&BillingCompensation{}, "UserId"}, {&BillingCompensation{}, "Status"},
+				{&BillingCompensation{}, "IdemKey"}, {&BillingLedger{}, "IdemKey"}, {&BillingLedger{}, "CreatedAt"},
 			} {
 				assert.True(t, db.Migrator().HasIndex(index.model, index.field), "索引 %s", index.field)
 			}

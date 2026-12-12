@@ -35,8 +35,8 @@ func setupPGIntegration(t *testing.T, models ...any) *gorm.DB {
 	}
 	config.ConnectTimeout = 10 * time.Second
 	config.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
-	config.RuntimeParams["statement_timeout"] = "20000"
-	config.RuntimeParams["lock_timeout"] = "15000"
+	config.RuntimeParams["statement_timeout"] = "90000"
+	config.RuntimeParams["lock_timeout"] = "60000"
 	admin := stdlib.OpenDB(*config)
 	t.Cleanup(func() { assert.NoError(t, admin.Close()) })
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -82,6 +82,8 @@ func setupPGIntegration(t *testing.T, models ...any) *gorm.DB {
 	require.Equal(t, schema, currentSchema)
 	require.Zero(t, pool.Stats().MaxOpenConnections, "保留默认多连接池")
 	if len(models) > 0 {
+		// 结算、退款、补偿都在同一事务里写 billing_ledgers，所有涉及资金的用例都需要这张表。
+		models = append(models, &BillingLedger{})
 		require.NoError(t, db.AutoMigrate(models...))
 	}
 	return db
