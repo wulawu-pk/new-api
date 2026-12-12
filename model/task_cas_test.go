@@ -328,6 +328,44 @@ func TestUpdateWithStatus_Win(t *testing.T) {
 	assert.Equal(t, "100%", reloaded.Progress)
 }
 
+func TestUpdateWithStatus_TerminalStatusIsStable(t *testing.T) {
+	for _, from := range []TaskStatus{TaskStatusSuccess, TaskStatusFailure} {
+		for _, to := range []TaskStatus{TaskStatusNotStart, TaskStatusSubmitted, TaskStatusQueued, TaskStatusInProgress, TaskStatusSuccess, TaskStatusFailure} {
+			t.Run(string(from)+"/"+string(to), func(t *testing.T) {
+				truncateTables(t)
+				task := &Task{
+					TaskID: "task_terminal_cas", Status: from, Progress: "100%", Quota: 100,
+					RefundPending: true, SettlePending: true, SettleTargetQuota: 50,
+					PrivateData: TaskPrivateData{ResultURL: "https://example.com/original"},
+				}
+				insertTask(t, task)
+				task.Status = to
+				task.PrivateData.ResultURL = "https://example.com/refreshed"
+				task.Quota = 999
+				task.RefundPending = false
+				task.SettlePending = false
+				task.SettleTargetQuota = 999
+
+				updated, err := task.UpdateWithStatus(from)
+				require.NoError(t, err)
+				assert.Equal(t, from == to, updated)
+				var stored Task
+				require.NoError(t, DB.First(&stored, task.ID).Error)
+				assert.Equal(t, from, stored.Status)
+				wantURL := "https://example.com/original"
+				if from == to {
+					wantURL = "https://example.com/refreshed"
+				}
+				assert.Equal(t, wantURL, stored.PrivateData.ResultURL)
+				assert.Equal(t, 100, stored.Quota)
+				assert.True(t, stored.RefundPending)
+				assert.True(t, stored.SettlePending)
+				assert.Equal(t, 50, stored.SettleTargetQuota)
+			})
+		}
+	}
+}
+
 func TestUpdateWithStatus_Lose(t *testing.T) {
 	truncateTables(t)
 
