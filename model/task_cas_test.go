@@ -2,7 +2,9 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -208,6 +211,148 @@ func TestGetTaskForProtocolObservationScopesOwnerAndPlatform(t *testing.T) {
 	cancel()
 	_, _, err = GetTaskForProtocolObservation(cancelled, 7, "plugin-a", task.TaskID)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// Task balance cache invalidation — transaction and Redis integration tests.
+
+// taskCacheBeginObserver checks cache state at the transaction boundaries.
+type taskCacheBeginObserver struct {
+	*sql.DB
+	beforeBegin func()
+	afterCommit func()
+}
+
+func (observer taskCacheBeginObserver) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	observer.beforeBegin()
+	tx, err := observer.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &taskCacheCommitObserver{Tx: tx, afterCommit: observer.afterCommit}, nil
+}
+
+type taskCacheCommitObserver struct {
+	*sql.Tx
+	afterCommit func()
+}
+
+func (observer taskCacheCommitObserver) Commit() error {
+	if err := observer.Tx.Commit(); err != nil {
+		return err
+	}
+	observer.afterCommit()
+	return nil
+}
+
+type taskCacheDeleteHook struct {
+	deletes         map[string]int
+	failAfterCommit bool
+	committed       bool
+	t               *testing.T
+}
+
+func (hook *taskCacheDeleteHook) BeforeProcess(ctx context.Context, cmd redis.Cmder) (context.Context, error) {
+	if cmd.Name() == "del" {
+		key, ok := cmd.Args()[1].(string)
+		if ok {
+			hook.deletes[key]++
+			if hook.deletes[key] == 2 {
+				assert.True(hook.t, hook.committed, "second deletion must follow COMMIT")
+			}
+			if hook.failAfterCommit && hook.deletes[key] == 2 {
+				return ctx, errors.New("injected post-commit cache deletion failure")
+			}
+		}
+	}
+	return ctx, nil
+}
+
+func (*taskCacheDeleteHook) AfterProcess(context.Context, redis.Cmder) error { return nil }
+func (*taskCacheDeleteHook) BeforeProcessPipeline(ctx context.Context, _ []redis.Cmder) (context.Context, error) {
+	return ctx, nil
+}
+func (*taskCacheDeleteHook) AfterProcessPipeline(context.Context, []redis.Cmder) error { return nil }
+
+func TestTaskBalanceCacheDoubleDelete(t *testing.T) {
+	for _, operation := range []string{"settlement", "refund"} {
+		for _, failAfterCommit := range []bool{false, true} {
+			name := "success"
+			if failAfterCommit {
+				name = "post_commit_delete_failure"
+			}
+			t.Run(operation+"/"+name, func(t *testing.T) {
+				truncateTables(t)
+				server := useUserCacheMiniRedis(t)
+				user := User{Username: "task-cache-" + operation, Quota: 900, UsedQuota: 100, AuthVersion: 1}
+				require.NoError(t, DB.Create(&user).Error)
+				token := Token{Key: "task-cache-" + operation, UserId: user.Id, RemainQuota: 900, UsedQuota: 100}
+				require.NoError(t, DB.Create(&token).Error)
+				channel := Channel{UsedQuota: 100}
+				require.NoError(t, DB.Create(&channel).Error)
+				task := &Task{TaskID: "task-cache-" + operation, UserId: user.Id, ChannelId: channel.Id,
+					Quota: 100, SettlePending: operation == "settlement", SettleTargetQuota: 150, RefundPending: operation == "refund",
+					PrivateData: TaskPrivateData{TokenId: token.Id}}
+				insertTask(t, task)
+				require.NoError(t, populateUserCache(user))
+				_, err := cacheInitToken(token)
+				require.NoError(t, err)
+				userKey, tokenKey := getUserCacheKey(user.Id), getTokenCacheKey(token.Key)
+				require.True(t, server.Exists(userKey))
+				require.True(t, server.Exists(tokenKey))
+				hook := &taskCacheDeleteHook{deletes: make(map[string]int), failAfterCommit: failAfterCommit, t: t}
+				common.RDB.AddHook(hook)
+
+				originalDB := DB
+				sqlDB, err := DB.DB()
+				require.NoError(t, err)
+				observedBegin := false
+				observer := taskCacheBeginObserver{DB: sqlDB, beforeBegin: func() {
+					observedBegin = true
+					assert.Equal(t, 1, hook.deletes[userKey], "user cache must be deleted before BEGIN")
+					assert.Equal(t, 1, hook.deletes[tokenKey], "token cache must be deleted before BEGIN")
+					assert.False(t, server.Exists(userKey))
+					assert.False(t, server.Exists(tokenKey))
+					if !failAfterCommit {
+						// Model a concurrent reader publishing an old snapshot during settlement.
+						require.NoError(t, populateUserCache(user))
+						_, err := cacheInitToken(token)
+						require.NoError(t, err)
+					}
+				}, afterCommit: func() { hook.committed = true }}
+				DB = DB.Session(&gorm.Session{NewDB: true, Initialized: true})
+				DB.Statement.ConnPool = observer
+				t.Cleanup(func() { DB = originalDB })
+				var applied bool
+				wantQuota := 850
+				if operation == "settlement" {
+					applied, err = ApplyTaskSettlement(t.Context(), task, 0)
+				} else {
+					wantQuota = 1000
+					applied, err = ApplyTaskRefund(t.Context(), task, 0)
+				}
+				DB = originalDB
+				require.NoError(t, err)
+				require.True(t, applied)
+				require.True(t, observedBegin)
+				assert.Equal(t, 2, hook.deletes[userKey])
+				assert.Equal(t, 2, hook.deletes[tokenKey])
+				assert.False(t, server.Exists(userKey), "pre-delete survives a post-commit delete failure")
+				assert.False(t, server.Exists(tokenKey), "pre-delete survives a post-commit delete failure")
+				quota, err := GetUserQuota(user.Id, false)
+				require.NoError(t, err)
+				assert.Equal(t, wantQuota, quota)
+				reloadedToken, err := GetTokenByKey(token.Key, false)
+				require.NoError(t, err)
+				assert.Equal(t, wantQuota, reloadedToken.RemainQuota)
+				cachedUser, err := cacheGetUserBase(user.Id)
+				require.NoError(t, err)
+				assert.Equal(t, wantQuota, cachedUser.Quota)
+				cachedToken, err := cacheGetTokenByKey(token.Key)
+				require.NoError(t, err)
+				assert.Equal(t, wantQuota, cachedToken.RemainQuota)
+			})
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
