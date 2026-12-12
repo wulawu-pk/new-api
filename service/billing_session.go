@@ -32,6 +32,7 @@ type BillingSession struct {
 	funding           FundingSource
 	preConsumedQuota  int  // 实际预扣额度（信任用户可能为 0）
 	tokenConsumed     int  // 令牌额度实际扣减量
+	reserveSequence   int  // 每次补充预扣的回滚使用独立序号
 	extraReserved     int  // 发送前补充预扣的额度（订阅退款时需要单独回滚）
 	trusted           bool // 是否命中信任额度旁路
 	fundingSettled    bool // funding.Settle 已成功，资金来源已提交
@@ -83,7 +84,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 		return nil
 	}
 	if !s.fundingSettled {
-		if err := s.funding.Settle(delta); err != nil {
+		if err := s.applyFundingAdjustment("settle", delta); err != nil {
 			common.SysError(common.LogText("billing settlement failed (userId=%d, tokenId=%d, amount=%d, leg=funding): %s",
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, err.Error()))
 			legs := []string{"funding"}
@@ -101,11 +102,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	// 下次 Settle 只重试令牌腿。
 	var tokenErr error
 	if !s.relayInfo.IsPlayground {
-		if delta > 0 {
-			tokenErr = model.DecreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, delta)
-		} else {
-			tokenErr = model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, -delta)
-		}
+		tokenErr = model.ApplyBillingLedger(s.billingLedger("settle", delta, "token"))
 		if tokenErr != nil {
 			common.SysError(common.LogText("billing settlement failed (userId=%d, tokenId=%d, amount=%d, leg=token): %s",
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
@@ -128,9 +125,11 @@ func (s *BillingSession) Refund(c *gin.Context) {
 		s.mu.Unlock()
 		return
 	}
+	if s.relayInfo.RequestId == "" {
+		s.relayInfo.RequestId = common.GetUUID()
+	}
 	s.refundInProgress = true
 	tokenId := s.relayInfo.TokenId
-	tokenKey := s.relayInfo.TokenKey
 	userId := s.relayInfo.UserId
 	isPlayground := s.relayInfo.IsPlayground
 	tokenConsumed := s.tokenConsumed
@@ -147,22 +146,18 @@ func (s *BillingSession) Refund(c *gin.Context) {
 
 	gopool.Go(func() {
 		if !fundingDone {
-			var err error
-			if sub, ok := funding.(*SubscriptionFunding); ok {
-				if sub.preConsumed > 0 {
-					err = refundWithRetry(func() error { return model.RefundBillingSubscription(sub.requestId, sub.subscriptionId, sub.userId) })
-				}
-			} else {
-				err = funding.Refund()
+			amount := s.preConsumedQuota
+			if wallet, ok := funding.(*WalletFunding); ok {
+				amount = wallet.consumed
 			}
+			if sub, ok := funding.(*SubscriptionFunding); ok {
+				amount = int(sub.preConsumed)
+			}
+			err := s.applyFundingAdjustment("refund", -amount)
 			if err != nil {
 				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=funding): %s",
 					userId, tokenId, s.preConsumedQuota, err.Error()))
 				s.mu.Lock()
-				amount := s.preConsumedQuota
-				if sub, ok := funding.(*SubscriptionFunding); ok {
-					amount = int(sub.preConsumed)
-				}
 				if s.recordCompensations("refund", -amount, err, "funding") {
 					s.fundingRefunded = true
 				}
@@ -174,7 +169,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 			}
 		}
 		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 && !extraDone {
-			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
+			if err := model.ApplyBillingLedger(s.billingLedger("refund", -extraReserved, "subscription_extra")); err != nil {
 				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=subscription_extra): %s",
 					userId, tokenId, extraReserved, err.Error()))
 				s.mu.Lock()
@@ -189,7 +184,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 			}
 		}
 		if tokenConsumed > 0 && !isPlayground && !tokenDone {
-			if err := model.IncreaseTokenQuota(tokenId, tokenKey, tokenConsumed); err != nil {
+			if err := model.ApplyBillingLedger(s.billingLedger("refund", -tokenConsumed, "token")); err != nil {
 				common.SysError(common.LogText("billing refund failed (userId=%d, tokenId=%d, amount=%d, leg=token): %s",
 					userId, tokenId, tokenConsumed, err.Error()))
 				s.mu.Lock()
@@ -267,6 +262,7 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 		return nil
 	}
 
+	s.reserveSequence++
 	if err := s.reserveFunding(delta, requireAvailableQuota); err != nil {
 		return err
 	}
@@ -315,10 +311,10 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 	if err := s.funding.PreConsume(effectiveQuota); err != nil {
 		// 预扣费失败，回滚令牌额度
 		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
-			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
+			if rollbackErr := model.ApplyBillingLedger(s.billingLedger("preconsume_rollback", -s.tokenConsumed, "token")); rollbackErr != nil {
 				common.SysLog(common.LogText("error rolling back token quota (userId=%d, tokenId=%d, amount=%d, fundingErr=%s): %s",
 					s.relayInfo.UserId, s.relayInfo.TokenId, s.tokenConsumed, err.Error(), rollbackErr.Error()))
-				s.recordCompensations("refund", -s.tokenConsumed, rollbackErr, "token")
+				s.recordCompensations("preconsume_rollback", -s.tokenConsumed, rollbackErr, "token")
 			}
 			s.tokenConsumed = 0
 		}
@@ -390,16 +386,16 @@ func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) e
 func (s *BillingSession) rollbackFundingReserve(delta int) {
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
-		if err := model.IncreaseUserQuota(funding.userId, delta, false); err != nil {
+		if err := model.ApplyBillingLedger(s.billingLedger("reserve_rollback", -delta, "funding")); err != nil {
 			common.SysLog(common.LogText("error rolling back wallet funding reserve: %s", err.Error()))
-			s.recordCompensations("refund", -delta, err, "funding")
+			s.recordCompensations("reserve_rollback", -delta, err, "funding")
 		}
 		// 失败的补充预扣由补偿记录或人工对账负责，整笔退款只退成功预扣的部分。
 		funding.consumed -= delta
 	case *SubscriptionFunding:
-		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
+		if err := model.ApplyBillingLedger(s.billingLedger("reserve_rollback", -delta, "subscription_extra")); err != nil {
 			common.SysLog(common.LogText("error rolling back subscription funding reserve: %s", err.Error()))
-			s.recordCompensations("refund", -delta, err, "subscription_extra")
+			s.recordCompensations("reserve_rollback", -delta, err, "subscription_extra")
 		}
 	}
 }
@@ -480,6 +476,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return nil, types.NewError(fmt.Errorf("relayInfo is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
 
+	if relayInfo.RequestId == "" {
+		relayInfo.RequestId = common.GetUUID()
+	}
 	pref := common.NormalizeBillingPreference(relayInfo.UserSetting.BillingPreference)
 
 	// 钱包路径需要先检查用户额度

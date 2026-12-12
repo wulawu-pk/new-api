@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -65,7 +66,10 @@ func RunBillingCompensationOnce(ctx context.Context) error {
 func (s *BillingSession) recordCompensations(kind string, amount int, cause error, legs ...string) bool {
 	entries := make([]model.BillingCompensation, 0, len(legs))
 	for _, leg := range legs {
-		entries = append(entries, model.BillingCompensation{UserId: s.relayInfo.UserId, TokenId: s.relayInfo.TokenId, FundingSource: s.funding.Source(), SubscriptionId: s.relayInfo.SubscriptionId, RequestId: s.relayInfo.RequestId, Amount: amount, Leg: leg, Kind: kind, Status: "pending", LastError: cause.Error()})
+		ledger := s.billingLedger(kind, amount, leg)
+		entries = append(entries, model.BillingCompensation{UserId: ledger.UserId, TokenId: ledger.TokenId,
+			FundingSource: ledger.FundingSource, SubscriptionId: ledger.SubscriptionId, RequestId: ledger.RequestId,
+			IdemKey: ledger.IdemKey, Amount: amount, Leg: leg, Kind: kind, Status: "pending", LastError: cause.Error()})
 	}
 	if err := model.DB.Create(&entries).Error; err != nil {
 		for _, leg := range legs {
@@ -81,3 +85,60 @@ func (s *BillingSession) recordCompensations(kind string, amount int, cause erro
 	}
 	return true
 }
+
+// billingLedger is called while the session is locked or its refund worker owns
+// the immutable request and reserve identifiers.
+func (s *BillingSession) billingLedger(kind string, amount int, leg string) *model.BillingLedger {
+	if s.relayInfo.RequestId == "" {
+		s.relayInfo.RequestId = common.GetUUID()
+	}
+	key := s.relayInfo.RequestId + ":" + kind + ":" + leg
+	if kind == "reserve_rollback" {
+		key += fmt.Sprintf(":%d", s.reserveSequence)
+	}
+	if kind == "preconsume_rollback" {
+		key += ":" + s.funding.Source()
+	}
+	entry := &model.BillingLedger{IdemKey: key, RequestId: s.relayInfo.RequestId,
+		UserId: s.relayInfo.UserId, TokenId: s.relayInfo.TokenId, FundingSource: s.funding.Source(),
+		SubscriptionId: s.relayInfo.SubscriptionId, Amount: amount, Leg: leg, Kind: kind}
+	if sub, ok := s.funding.(*SubscriptionFunding); ok {
+		entry.SubscriptionId = sub.subscriptionId
+	}
+	return entry
+}
+
+func (s *BillingSession) applyFundingAdjustment(kind string, amount int) error {
+	switch s.funding.(type) {
+	case *WalletFunding, *SubscriptionFunding:
+		if amount == 0 {
+			return nil
+		}
+		return model.ApplyBillingLedger(s.billingLedger(kind, amount, "funding"))
+	default:
+		if kind == "settle" {
+			return s.funding.Settle(amount)
+		}
+		return s.funding.Refund()
+	}
+}
+
+type billingLedgerCleanupHandler struct{}
+
+func (billingLedgerCleanupHandler) Type() string { return "billing_ledger_cleanup" }
+func (billingLedgerCleanupHandler) Enabled() bool {
+	return model.HasExpiredBillingLedgers(time.Now().Add(-7 * 24 * time.Hour))
+}
+func (billingLedgerCleanupHandler) Interval() time.Duration { return time.Hour }
+func (billingLedgerCleanupHandler) NewPayload() any         { return nil }
+func (billingLedgerCleanupHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	if err := model.DeleteExpiredBillingLedgers(ctx, time.Now().Add(-7*24*time.Hour)); err != nil {
+		failSystemTask(task, runnerID, err)
+		return
+	}
+	if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, ""); err != nil {
+		logSystemTaskLockError(ctx, task, err)
+	}
+}
+
+func init() { RegisterSystemTaskHandler(billingLedgerCleanupHandler{}) }

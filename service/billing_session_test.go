@@ -39,7 +39,7 @@ func (f *settleTestFunding) Settle(int) error     { f.settles++; return nil }
 func (f *settleTestFunding) Refund() error        { return nil }
 
 func TestRefundRetriesOnlyFailedFundingLeg(t *testing.T) {
-	require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.BillingLedger{}))
 	token := model.Token{UserId: 777778, Key: "refund-retry-test-key", RemainQuota: 90, UsedQuota: 10}
 	require.NoError(t, model.DB.Create(&token).Error)
 	t.Cleanup(func() { require.NoError(t, model.DB.Unscoped().Delete(&token).Error) })
@@ -76,7 +76,7 @@ func TestRefundRetriesOnlyFailedFundingLeg(t *testing.T) {
 }
 
 func TestSettleRetriesFailedTokenLegWithoutRepeatingFunding(t *testing.T) {
-	require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.BillingLedger{}))
 	token := model.Token{UserId: 777777, Key: "settle-retry-test-key", RemainQuota: 100, UsedQuota: 0}
 	require.NoError(t, model.DB.Create(&token).Error)
 	t.Cleanup(func() { require.NoError(t, model.DB.Unscoped().Delete(&token).Error) })
