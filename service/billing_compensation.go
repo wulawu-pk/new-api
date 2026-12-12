@@ -13,8 +13,14 @@ const billingCompensationMaxAttempts = 10
 
 type billingCompensationHandler struct{}
 
-func (billingCompensationHandler) Type() string            { return "billing_compensation" }
-func (billingCompensationHandler) Enabled() bool           { return true }
+func (billingCompensationHandler) Type() string { return "billing_compensation" }
+
+// Enabled 只在有待补偿记录时排期，空闲时不每分钟新建系统任务行。
+func (billingCompensationHandler) Enabled() bool {
+	var id int
+	err := model.DB.Model(&model.BillingCompensation{}).Where("status = ?", "pending").Limit(1).Pluck("id", &id).Error
+	return err == nil && id != 0
+}
 func (billingCompensationHandler) Interval() time.Duration { return time.Minute }
 func (billingCompensationHandler) NewPayload() any         { return nil }
 func (billingCompensationHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
