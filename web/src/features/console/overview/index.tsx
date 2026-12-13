@@ -58,6 +58,7 @@ import {
   useMonthRequestTotals,
   useMonthUsage,
   useRecentRequests,
+  useSignupGift,
 } from './hooks/use-overview'
 import {
   availability,
@@ -116,6 +117,7 @@ export function ConsoleOverview() {
   const recent = useRecentRequests(CACHE_SAMPLE, dataScope)
   const isNewUser = self.data != null && self.data.request_count === 0
   const hasKeys = useHasKeys(isNewUser)
+  const gift = useSignupGift(!allUsers)
 
   const now = useMemo(() => dayjs(), [])
   const monthUsage = useMemo(() => {
@@ -263,6 +265,22 @@ export function ConsoleOverview() {
                   </>
                 )}
               </div>
+              {gift.data && (
+                <div
+                  className='text-t-warn mt-1.5 font-mono text-xs'
+                  data-testid='signup-gift-expiry'
+                >
+                  {t(
+                    'Sign-up bonus {{amount}} expires {{time}}; any unused part is then taken back.',
+                    {
+                      amount: formatQuota(gift.data.quota),
+                      time: dayjs
+                        .unix(gift.data.expiresAt)
+                        .format('MM-DD HH:mm'),
+                    }
+                  )}
+                </div>
+              )}
             </Kpi>
           )}
           <Kpi

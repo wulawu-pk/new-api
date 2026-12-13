@@ -5406,6 +5406,7 @@
     "No such page": "没有这个页面",
     "No top-ups yet. After you top up either way, the records show up here.": "还没有充值记录。用上面任意一种方式充值后，记录会出现在这里。",
     "No usage this month yet": "本月还没有用量",
+    "Sign-up bonus {{amount}} expires {{time}}; any unused part is then taken back.": "注册赠金 {{amount}} 将于 {{time}} 到期，届时未用完的部分会收回。",
     "Not there? Check the spam folder; you can resend in 60 seconds.": "没收到的话看看垃圾邮件，60 秒后可以重发。",
     "Of which cache read": "其中缓存读",
     "On-chain": "链上充值",

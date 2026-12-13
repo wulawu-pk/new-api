@@ -26,6 +26,8 @@ import { LOG_TYPE_ENUM } from '@/features/usage-logs/constants'
 import type { UsageLog } from '@/features/usage-logs/data/schema'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
+import { GIFT_VALID_DAYS, activeGift } from '../../lib/gift-expiry'
+
 /**
  * Whose data the overview shows: an administrator sees every user's usage
  * by default (`all`, the admin endpoints), anyone else only their own.
@@ -115,6 +117,28 @@ export function useHasKeys(enabled: boolean) {
     queryFn: async () => {
       const response = requireServerSuccess(await getApiKeys({ p: 1, size: 1 }))
       return (response.data?.total ?? 0) > 0
+    },
+    enabled,
+    meta: { errorToast: false },
+  })
+}
+
+/** The user's unexpired sign-up bonus, if any (own system logs only). */
+export function useSignupGift(enabled: boolean) {
+  return useQuery({
+    queryKey: ['console', 'overview', 'signup-gift'],
+    queryFn: async () => {
+      const now = dayjs().unix()
+      const response = requireServerSuccess(
+        await getUserLogs({
+          p: 1,
+          page_size: 20,
+          type: LOG_TYPE_ENUM.SYSTEM,
+          start_timestamp: now - (GIFT_VALID_DAYS + 1) * 86400,
+          end_timestamp: now,
+        })
+      )
+      return activeGift((response.data?.items ?? []) as UsageLog[], now)
     },
     enabled,
     meta: { errorToast: false },
