@@ -43,7 +43,8 @@ export const GROUP_META: Record<string, GroupMeta> = {
   },
   'gpt-test': {
     nameKey: 'GPT Main',
-    noteKey: 'Low price; every request carries about 20K extra tokens of system prompt.',
+    noteKey:
+      'Anti-degradation tech applied. Low price; every request carries about 20K extra tokens of system prompt.',
   },
   'claude-kiro': {
     nameKey: 'Claude kiro',

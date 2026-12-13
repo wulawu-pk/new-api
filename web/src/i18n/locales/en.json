@@ -5506,7 +5506,7 @@
     "Astra Only": "Astra Only",
     "Low price; tuned for the Astra models.": "Low price; tuned for the Astra models.",
     "GPT Main": "GPT Main",
-    "Low price; every request carries about 20K extra tokens of system prompt.": "Low price; every request carries about 20K extra tokens of system prompt.",
+    "Anti-degradation tech applied. Low price; every request carries about 20K extra tokens of system prompt.": "Anti-degradation tech applied. Low price; every request carries about 20K extra tokens of system prompt.",
     "Claude kiro": "Claude kiro",
     "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.",
     "Claude ccmax": "Claude ccmax",
