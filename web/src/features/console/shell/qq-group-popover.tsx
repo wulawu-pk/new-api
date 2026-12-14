@@ -99,7 +99,7 @@ export function QQGroupPopover() {
             type='button'
             aria-live='polite'
             onClick={async () => setCopied(await copyToClipboard(groupId))}
-            className='hover:border-t-accent hover:text-t-accent border-t-ink/10 inline-flex min-h-9 items-center gap-1.5 rounded-[7px] border px-2 text-[13px] whitespace-nowrap transition-colors'
+            className='hover:border-(--t-accent) hover:text-t-accent border-t-ink/10 inline-flex min-h-9 items-center gap-1.5 rounded-[7px] border px-2 text-[13px] whitespace-nowrap transition-colors'
           >
             <CopyIcon aria-hidden className='size-3.5' />
             {text}
