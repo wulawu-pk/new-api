@@ -5507,6 +5507,8 @@
     "The fastest GPT group.": "The fastest GPT group.",
     "Astra Only": "Astra Only",
     "Low price; tuned for the Astra models.": "Low price; tuned for the Astra models.",
+    "GPT Pure Pro": "GPT Pure Pro",
+    "Stable, no degradation.": "Stable, no degradation.",
     "GPT Main": "GPT Main",
     "Anti-degradation tech applied. Low price; every request carries about 20K extra tokens of system prompt.": "Anti-degradation tech applied. Low price; every request carries about 20K extra tokens of system prompt.",
     "Claude kiro": "Claude kiro",
