@@ -107,6 +107,8 @@ func loginMethodFromContext(c *gin.Context) string {
 	switch c.FullPath() {
 	case "/api/user/login":
 		return "password"
+	case "/api/user/register":
+		return "register"
 	case "/api/user/login/2fa":
 		return "2fa"
 	case "/api/user/passkey/login/finish":
@@ -143,6 +145,21 @@ func recordLoginAudit(user *model.User, c *gin.Context) {
 	model.RecordLoginLog(user.Id, user.Role, user.Username, content, ip, "login", params, extra, c)
 }
 
+// Registration has already committed. Choose the response before any login
+// error is written, keeping the original error mapping for other callers.
+func writeLoginError(c *gin.Context, user *model.User, err error, respond func(*gin.Context, error)) {
+	if user == nil || c.GetString("login_method") != "register" {
+		respond(c, err)
+		return
+	}
+	writeRegistrationWithoutSession(c, user.Id, err)
+}
+
+func writeRegistrationWithoutSession(c *gin.Context, userID int, err error) {
+	common.SysLog(common.LogText("Login after registration failed for user %d: %v", userID, err))
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
+}
+
 // setupLogin evaluates the shared login policy after primary authentication.
 // Only a completed Passkey ceremony may go directly to session issuance. A
 // pending legacy GitHub binding rewrite travels inside the challenge and is
@@ -150,7 +167,7 @@ func recordLoginAudit(user *model.User, c *gin.Context) {
 func setupLogin(user *model.User, migration *service.LegacyGitHubMigration, c *gin.Context) {
 	challenge, err := service.StartLoginVerification(user, loginMethodFromContext(c), migration)
 	if err != nil {
-		writeSecurityOperationError(c, err)
+		writeLoginError(c, user, err, writeSecurityOperationError)
 		return
 	}
 	if challenge != nil {
@@ -163,12 +180,12 @@ func setupLogin(user *model.User, migration *service.LegacyGitHubMigration, c *g
 
 func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin.Context) {
 	if user == nil || user.Id <= 0 || user.Status != common.UserStatusEnabled {
-		common.ApiErrorT(c, "User has been banned")
+		writeLoginError(c, user, common.NewMessage("User has been banned"), common.ApiError)
 		return
 	}
 	currentUser, err := model.GetSelfUserById(user.Id)
 	if err != nil {
-		common.ApiError(c, err)
+		writeLoginError(c, user, err, common.ApiError)
 		return
 	}
 	var bundle *service.AuthBundle
@@ -189,7 +206,7 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 		)
 	}
 	if err != nil {
-		writeAuthSessionError(c, err)
+		writeLoginError(c, user, err, writeAuthSessionError)
 		return
 	}
 	writeLoginResponse(c, currentUser, bundle)
@@ -301,10 +318,14 @@ func Register(c *gin.Context) {
 		return
 	}
 
-	// 获取插入后的用户ID
-	var insertedUser model.User
-	if err := model.DB.Where("username = ?", cleanUser.Username).First(&insertedUser).Error; err != nil {
-		common.ApiErrorT(c, "User registration failed or user ID retrieval failed")
+	// Bind login to the generated primary key, independent of username changes.
+	insertedUser, err := model.GetUserById(cleanUser.Id, false)
+	if err != nil {
+		if constant.GenerateDefaultToken {
+			common.ApiErrorT(c, "User registration failed or user ID retrieval failed")
+		} else {
+			writeRegistrationWithoutSession(c, cleanUser.Id, err)
+		}
 		return
 	}
 	// 生成默认令牌
@@ -337,11 +358,12 @@ func Register(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-	})
-	return
+	c.Set("login_method", "register")
+	if !common.PasswordLoginEnabled {
+		writeRegistrationWithoutSession(c, insertedUser.Id, errors.New("password login is disabled"))
+		return
+	}
+	setupLogin(insertedUser, nil, c)
 }
 
 func GetAllUsers(c *gin.Context) {
