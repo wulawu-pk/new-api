@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { TermSegmented } from '@/components/terminal/term-segmented'
@@ -130,7 +130,15 @@ export function TermField(props: {
   )
 }
 
-/** Cloudflare Turnstile, framed like the spec's verification row. */
+/** How long a human check may sit unsolved before the row offers help. */
+export const TURNSTILE_STALL_MS = 15_000
+
+/**
+ * Cloudflare Turnstile, framed like the spec's verification row. The
+ * widget can hang on 「正在验证…」 when the visitor's network cannot reach
+ * Cloudflare; after {@link TURNSTILE_STALL_MS} without a token, or as soon
+ * as the widget reports an error, the row says so and offers a fresh one.
+ */
 export function TurnstileRow(props: {
   enabled: boolean
   siteKey: string
@@ -139,14 +147,83 @@ export function TurnstileRow(props: {
   onExpire: () => void
 }) {
   if (!props.enabled) return null
+  // A parent-driven widgetKey change starts over, stall state included.
+  return <TurnstileGuard key={props.widgetKey} {...props} />
+}
+
+function TurnstileGuard(props: {
+  siteKey: string
+  onVerify: (token: string) => void
+  onExpire: () => void
+}) {
+  const { t } = useTranslation()
+  const [attempt, setAttempt] = useState(0)
+  const [solved, setSolved] = useState(false)
+  const [stalled, setStalled] = useState(false)
+
+  useEffect(() => {
+    if (solved || stalled) return
+    const timer = window.setTimeout(() => setStalled(true), TURNSTILE_STALL_MS)
+    return () => window.clearTimeout(timer)
+  }, [attempt, solved, stalled])
+
+  const { onVerify, onExpire } = props
+  const handleVerify = useCallback(
+    (token: string) => {
+      setSolved(true)
+      setStalled(false)
+      onVerify(token)
+    },
+    [onVerify]
+  )
+  const handleExpire = useCallback(() => {
+    // The widget refreshes an expired token by itself; watch it again.
+    setSolved(false)
+    onExpire()
+  }, [onExpire])
+  const handleError = useCallback(() => {
+    setSolved(false)
+    setStalled(true)
+    onExpire()
+  }, [onExpire])
+
+  const retry = () => {
+    onExpire()
+    setSolved(false)
+    setStalled(false)
+    setAttempt((n) => n + 1)
+  }
+
   return (
-    <div className='border-t-faint bg-t-bg overflow-hidden border p-1.5'>
-      <Turnstile
-        key={props.widgetKey}
-        siteKey={props.siteKey}
-        onVerify={props.onVerify}
-        onExpire={props.onExpire}
-      />
+    <div className='flex flex-col gap-2'>
+      <div className='border-t-faint bg-t-bg overflow-hidden border p-1.5'>
+        <Turnstile
+          key={attempt}
+          siteKey={props.siteKey}
+          onVerify={handleVerify}
+          onExpire={handleExpire}
+          onError={handleError}
+        />
+      </div>
+      {stalled && (
+        <div
+          role='status'
+          className='text-t-warn flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] leading-[1.6]'
+        >
+          <span className='min-w-0 flex-1'>
+            {t(
+              'Human check stuck? Retry it; if it still hangs, switch network (e.g. a phone hotspot) or browser.'
+            )}
+          </span>
+          <button
+            type='button'
+            onClick={retry}
+            className='border-t-faint text-t-fg hover:border-(--t-accent) hover:text-t-accent shrink-0 rounded-full border px-3 py-1 text-[12.5px] transition-colors'
+          >
+            {t('Retry check')}
+          </button>
+        </div>
+      )}
     </div>
   )
 }

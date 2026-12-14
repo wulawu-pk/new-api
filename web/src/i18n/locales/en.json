@@ -5349,6 +5349,8 @@
     "Claude Code: set the Base URL to {{url}}, without /v1.": "Claude Code: set the Base URL to {{url}}, without /v1.",
     "Coin": "Coin",
     "Complete the human check above to sign in.": "Complete the human check above to sign in.",
+    "Human check stuck? Retry it; if it still hangs, switch network (e.g. a phone hotspot) or browser.": "Human check stuck? Retry it; if it still hangs, switch network (e.g. a phone hotspot) or browser.",
+    "Retry check": "Retry check",
     "Configuration you picked": "Configuration you picked",
     "Console pages": "Console pages",
     "Console menu": "Console menu",

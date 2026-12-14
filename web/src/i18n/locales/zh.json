@@ -5349,6 +5349,8 @@
     "Claude Code: set the Base URL to {{url}}, without /v1.": "Claude Code 的 Base URL 填 {{url}}，不加 /v1。",
     "Coin": "币种",
     "Complete the human check above to sign in.": "完成上面的人机验证后自动登录。",
+    "Human check stuck? Retry it; if it still hangs, switch network (e.g. a phone hotspot) or browser.": "人机验证卡住了？点「重新验证」；还不行就换个网络（比如手机热点）或换个浏览器。",
+    "Retry check": "重新验证",
     "Configuration you picked": "已选好的配置",
     "Console pages": "控制台页面",
     "Console menu": "控制台菜单",

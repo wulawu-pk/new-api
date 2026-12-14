@@ -152,6 +152,25 @@ describe('signup link bonus availability', () => {
 })
 
 describe('terminal sign-up: where it lands', () => {
+  it('signs in with the session the registration returned', async () => {
+    stubReducedMotion()
+    vi.mocked(authApi.register).mockResolvedValue({
+      success: true,
+      data: BUNDLE,
+    } as never)
+    const user = userEvent.setup()
+    const { router } = renderConsole(<SignUpTerminal search={{}} />, '/sign-up')
+    await user.type(await screen.findByLabelText('Username'), 'demo')
+    await user.type(screen.getByLabelText('Password'), 'secret-pass')
+    await user.click(screen.getByRole('button', { name: 'Sign up' }))
+
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/dashboard')
+    )
+    // No second request, so no second human check.
+    expect(authApi.login).not.toHaveBeenCalled()
+  })
+
   it('opens the dashboard when the link carried no redirect', async () => {
     const { router } = await signUp({})
 

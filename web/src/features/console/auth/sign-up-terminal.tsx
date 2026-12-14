@@ -37,6 +37,7 @@ import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
 import { getAffiliateCode } from '@/features/auth/lib/storage'
+import { isLoginChallenge } from '@/features/auth/secure-verification/api'
 import { useStatus } from '@/hooks/use-status'
 import { isAuthBundle } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -252,6 +253,26 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
       }
       const credentials = { username, password }
       setPassword('')
+      // The server signs the new account in with the registration itself
+      // (a session bundle, or a 2FA challenge), so no second human check
+      // is needed. Older servers answer with no data: sign in as before.
+      if (isAuthBundle(res.data) || isLoginChallenge(res.data)) {
+        try {
+          if (isAuthBundle(res.data)) await motion.succeed()
+          await handleLoginResult(res.data, redirectTo)
+        } catch (error: unknown) {
+          // The account exists; let the visitor sign in by hand.
+          motion.reset()
+          handleServerError(
+            AuthOperationError.from(
+              error,
+              t('Account created. Please sign in.')
+            )
+          )
+          void navigate({ to: '/sign-in', search: props.search })
+        }
+        return
+      }
       if (turnstile.isTurnstileEnabled) {
         pendingLogin.current = credentials
         setStage('signing-in')
