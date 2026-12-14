@@ -203,6 +203,23 @@ describe('console top bar', () => {
     expect(document.querySelector('[data-backdrop="signal"]')).toBeNull()
   })
 
+  it('opens the QQ group without navigating away from the console', async () => {
+    renderShell('/dashboard')
+    const trigger = await screen.findByRole('button', {
+      name: /QQ Group|QQ 交流群/i,
+    })
+    fireEvent.click(trigger)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText('1097417175')).toBeInTheDocument()
+    const join = dialog.getByRole('link')
+    expect(join).toHaveAttribute('href', 'https://qm.qq.com/q/jl9HawWieA')
+    expect(join).toHaveAttribute('target', '_blank')
+    expect(join).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(
+      dialog.getByRole('button', { name: /Copy ID|复制群号/ })
+    ).toBeInTheDocument()
+  })
+
   it('shows the notice bell with the unread count in the top bar', async () => {
     notificationsMock.unreadCount = 2
     renderShell('/dashboard')

@@ -59,6 +59,7 @@ import {
   isShortcutTarget,
   LEGAL_PAGES,
 } from '../lib/windows'
+import { QQGroupPopover } from './qq-group-popover'
 import { usePlanKey } from './use-plan-key'
 
 export const CREATE_KEY_EVENT = 'console:create-key'
@@ -432,7 +433,7 @@ export function ConsoleShell(props: {
                 ? 'bg-t-bg/80 h-14 w-full gap-2 pr-2 pl-4 shadow-[0_0_0_1px_var(--t-hair),var(--t-float-shadow)] backdrop-blur-xl xl:w-auto xl:gap-4'
                 : // Three columns: the pages stay centred while there is room and
                   // give way to a wider right side instead of running under it.
-                  'grid h-16 w-full grid-cols-[1fr_auto_1fr] gap-4 px-1'
+                  'grid h-16 w-full grid-cols-[1fr_auto_1fr] gap-4 px-1 max-xl:flex max-sm:gap-1'
             )}
           >
             <motion.div
@@ -443,7 +444,12 @@ export function ConsoleShell(props: {
                 condensed && 'xl:w-32 xl:flex-none'
               )}
             >
-              <TermLogo className={cn('rounded-full', focusRing)} />
+              <TermLogo
+                className={cn(
+                  'rounded-full max-sm:min-w-0 max-sm:max-w-full max-sm:[&>svg]:w-full max-sm:[&>svg]:max-w-[96px]',
+                  focusRing
+                )}
+              />
             </motion.div>
 
             <motion.nav
@@ -528,10 +534,11 @@ export function ConsoleShell(props: {
             <motion.div
               layout='position'
               transition={layoutTransition}
-              className='text-t-dim col-start-3 flex flex-none items-center gap-3 justify-self-end text-[13px]'
+              className='text-t-dim col-start-3 flex flex-none items-center gap-2 justify-self-end text-[13px] max-[360px]:gap-0 max-[360px]:text-xs max-sm:gap-1'
             >
               <LanguageToggle className='max-sm:hidden' />
               <ThemeToggle className='-ml-1.5 max-sm:hidden' />
+              <QQGroupPopover />
               {/* Notice and announcement timeline (the old console's bell),
                * with the unread count; public, like the notice itself. */}
               <NotificationPopover
