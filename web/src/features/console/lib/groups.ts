@@ -41,6 +41,10 @@ export const GROUP_META: Record<string, GroupMeta> = {
     nameKey: 'Astra Only',
     noteKey: 'Low price; tuned for the Astra models.',
   },
+  'gpt-full': {
+    nameKey: 'GPT Pro',
+    noteKey: 'Full-strength.',
+  },
   'gpt-test': {
     nameKey: 'GPT Main',
     noteKey:
