@@ -43,7 +43,7 @@ export const GROUP_META: Record<string, GroupMeta> = {
   },
   'gpt-full': {
     nameKey: 'GPT Pro',
-    noteKey: 'Full-strength.',
+    noteKey: 'Pro account pool, full-strength.',
   },
   'gpt-test': {
     nameKey: 'GPT Main',
