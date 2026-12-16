@@ -38,6 +38,7 @@ import {
 } from '@/components/terminal/data-states'
 import { errorReason } from '@/components/terminal/lib'
 import { Pane } from '@/components/terminal/pane'
+import { ScrollXPane } from '@/components/terminal/scroll-x-pane'
 import { TERM_BUTTON, TERM_INPUT } from '@/components/terminal/styles'
 import { TermSelect } from '@/components/terminal/term-select'
 import { Button } from '@/components/ui/button'
@@ -347,9 +348,55 @@ export function ConsoleLogs() {
       </div>
 
       <Pane hero title={<b>{topup ? t('Top-ups') : t('Requests')}</b>}>
-        <div className='overflow-x-auto px-1 pt-2 pb-1'>
+        <ScrollXPane
+          className='px-1 pt-2 pb-1'
+          footer={
+            logs.data &&
+            total > 0 && (
+              // Sticks to the window bottom, just above the 36px status bar,
+              // under the table's horizontal scrollbar.
+              <nav
+                aria-label={t('Pagination')}
+                // select-none: rapid page clicks must not start a text selection.
+                className='border-t-line bg-t-bg2 text-t-dim flex flex-wrap items-center justify-end gap-3 border-t px-3.5 py-2.5 text-[13px] select-none'
+              >
+                <span className='mr-auto'>
+                  {t('{{count}} in total, {{size}} per page', {
+                    count: formatNumber(total, locale),
+                    size: LOG_PAGE_SIZE,
+                  })}
+                </span>
+                <span className='font-mono'>
+                  {filters.page} / {pages}
+                </span>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className={TERM_BUTTON}
+                  disabled={filters.page <= 1}
+                  onClick={() => turnPage(-1)}
+                >
+                  {t('Previous page')}
+                </Button>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className={TERM_BUTTON}
+                  disabled={filters.page >= pages}
+                  onClick={() => turnPage(1)}
+                >
+                  {t('Next page')}
+                </Button>
+              </nav>
+            )
+          }
+        >
           {topup ? (
-            <ConsoleTable minWidth={880} stateMode={showState}>
+            <ConsoleTable
+              minWidth={880}
+              stateMode={showState}
+              withContainer={false}
+            >
               <ConsoleTableHeader>
                 <ConsoleTableRow className='hover:bg-transparent'>
                   <ConsoleTh>{t('Time')}</ConsoleTh>
@@ -405,7 +452,11 @@ export function ConsoleLogs() {
               </ConsoleTableBody>
             </ConsoleTable>
           ) : (
-            <ConsoleTable minWidth={960} stateMode={showState}>
+            <ConsoleTable
+              minWidth={960}
+              stateMode={showState}
+              withContainer={false}
+            >
               <ConsoleTableHeader>
                 <ConsoleTableRow className='hover:bg-transparent'>
                   <ConsoleTh>{t('Time')}</ConsoleTh>
@@ -531,42 +582,7 @@ export function ConsoleLogs() {
               </ConsoleTableBody>
             </ConsoleTable>
           )}
-        </div>
-        {logs.data && total > 0 && (
-          // Sticks to the window bottom, just above the 36px status bar.
-          <nav
-            aria-label={t('Pagination')}
-            className='border-t-line bg-t-bg2 text-t-dim sticky bottom-9 z-[5] flex flex-wrap items-center justify-end gap-3 border-t px-3.5 py-2.5 text-[13px]'
-          >
-            <span className='mr-auto'>
-              {t('{{count}} in total, {{size}} per page', {
-                count: formatNumber(total, locale),
-                size: LOG_PAGE_SIZE,
-              })}
-            </span>
-            <span className='font-mono'>
-              {filters.page} / {pages}
-            </span>
-            <Button
-              size='sm'
-              variant='outline'
-              className={TERM_BUTTON}
-              disabled={filters.page <= 1}
-              onClick={() => turnPage(-1)}
-            >
-              {t('Previous page')}
-            </Button>
-            <Button
-              size='sm'
-              variant='outline'
-              className={TERM_BUTTON}
-              disabled={filters.page >= pages}
-              onClick={() => turnPage(1)}
-            >
-              {t('Next page')}
-            </Button>
-          </nav>
-        )}
+        </ScrollXPane>
       </Pane>
     </>
   )

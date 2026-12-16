@@ -38,6 +38,8 @@ export function ConsoleTable(
   props: React.ComponentProps<'table'> & {
     minWidth?: number
     stateMode?: boolean
+    /** false when an outer box (ScrollXPane) does the horizontal scroll. */
+    withContainer?: boolean
   }
 ) {
   const { minWidth, stateMode, className, style, ...rest } = props

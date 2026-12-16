@@ -383,6 +383,9 @@ For commercial licensing, please contact support@quantumnous.com
     z-index: -1;
     margin: 0;
     pointer-events: none;
+    /* Decoration: a fast multi-click on a button that has just turned
+     * disabled falls through to the pane and would select this text. */
+    user-select: none;
     color: rgb(var(--fx-ink-rgb) / 0.045);
     font: 11px/20px var(--font-mono);
     letter-spacing: 0.3em;
