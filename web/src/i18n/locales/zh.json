@@ -5519,7 +5519,7 @@
     "Claude Official API": "Claude 官 Key",
     "Dedicated enterprise route using only official Anthropic API keys. Model distillation is strictly prohibited.": "企业独立线路，纯官key，禁止用于蒸馏！！！",
     "Claude ccmax Channel 2": "Claude ccmax渠道2",
-    "Opus, Sonnet, Haiku, Fable": "Opus、Sonnet、Haiku、Fable",
+    "Backup group": "备用分组",
     "Only accepts requests sent by Claude Code; other clients get 502.": "只接受 Claude Code 发出的请求，其它客户端会返回 502。",
     "claude-max (light injection)": "claude-max微注入",
     "First-hand account pool, traceable, freshly signed. Any client. Each request carries a small cached prefix.": "一手号池可溯源，现签。任意客户端可用，每次请求带少量缓存前缀。",

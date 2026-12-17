@@ -70,7 +70,7 @@ export const GROUP_META: Record<string, GroupMeta> = {
   },
   'claude-ccmax-2': {
     nameKey: 'Claude ccmax Channel 2',
-    noteKey: 'Opus, Sonnet, Haiku, Fable',
+    noteKey: 'Backup group',
   },
   'claude-max': {
     nameKey: 'claude-max (light injection)',
