@@ -65,8 +65,8 @@ export const GROUP_META: Record<string, GroupMeta> = {
       'Only accepts requests sent by Claude Code; other clients get 502.',
   },
   'claude-official': {
-    nameKey: 'Claude Official Key',
-    noteKey: 'Dedicated route · No model distillation',
+    nameKey: 'Claude Official API',
+    noteKey: 'Dedicated enterprise route using only official Anthropic API keys. Model distillation is strictly prohibited.',
   },
   'claude-ccmax-2': {
     nameKey: 'Claude ccmax Channel 2',
