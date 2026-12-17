@@ -64,6 +64,10 @@ export const GROUP_META: Record<string, GroupMeta> = {
     noteKey:
       'Only accepts requests sent by Claude Code; other clients get 502.',
   },
+  'claude-official': {
+    nameKey: 'Claude Official Key',
+    noteKey: 'Dedicated route · No model distillation',
+  },
   'claude-ccmax-2': {
     nameKey: 'Claude ccmax Channel 2',
     noteKey: 'Opus, Sonnet, Haiku, Fable',

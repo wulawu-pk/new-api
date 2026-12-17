@@ -5516,6 +5516,8 @@
     "Claude kiro": "Claude kiro",
     "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.",
     "Claude ccmax": "Claude ccmax",
+    "Claude Official Key": "Claude Official Key",
+    "Dedicated route · No model distillation": "Dedicated route · No model distillation",
     "Claude ccmax Channel 2": "Claude ccmax Channel 2",
     "Opus, Sonnet, Haiku, Fable": "Opus, Sonnet, Haiku, Fable",
     "Only accepts requests sent by Claude Code; other clients get 502.": "Only accepts requests sent by Claude Code; other clients get 502.",
