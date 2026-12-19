@@ -66,7 +66,8 @@ export const GROUP_META: Record<string, GroupMeta> = {
   },
   'claude-official': {
     nameKey: 'Claude Official API',
-    noteKey: 'Dedicated enterprise route using only official Anthropic API keys. Model distillation is strictly prohibited.',
+    noteKey:
+      'Dedicated enterprise route using only official Anthropic API keys. Model distillation is strictly prohibited.',
   },
   'claude-ccmax-2': {
     nameKey: 'Claude ccmax Channel 2',
@@ -74,15 +75,18 @@ export const GROUP_META: Record<string, GroupMeta> = {
   },
   'claude-max': {
     nameKey: 'claude-max (light injection)',
-    noteKey: 'First-hand account pool, traceable, freshly signed. Any client. Each request carries a small cached prefix.',
+    noteKey:
+      'First-hand account pool, traceable, freshly signed. Any client. Each request carries a small cached prefix.',
   },
   'claude-max-0inj': {
     nameKey: 'claude-max (no injection)',
-    noteKey: 'First-hand account pool, traceable, freshly signed. Any client. No injected prompt.',
+    noteKey:
+      'First-hand account pool, traceable, freshly signed. Any client. No injected prompt.',
   },
   'claude-fable': {
     nameKey: 'claude-fable (light injection)',
-    noteKey: 'First-hand account pool, traceable, freshly signed. Claude Fable 5 / 5.1 / 5.2 only. Any client.',
+    noteKey:
+      'First-hand account pool, traceable, freshly signed. Claude Fable 5 / 5.1 / 5.2 only. Any client.',
   },
   'gemini-ultra': {
     nameKey: 'Gemini Ultra',
@@ -110,6 +114,14 @@ export const GROUP_META: Record<string, GroupMeta> = {
     nameKey: 'Images · Video',
     noteKey:
       'Images are billed per image in 1K / 2K / 4K tiers; video is billed per second through the async /v1/videos API.',
+  },
+  'backup-economy': {
+    nameKey: 'Backup · Economy',
+    noteKey: 'Lower-cost backup line with GPT, Gemini, Grok and image models.',
+  },
+  'backup-balanced': {
+    nameKey: 'Backup · Balanced',
+    noteKey: 'Backup line with GPT, Gemini, Grok, DeepSeek and image models.',
   },
 }
 
