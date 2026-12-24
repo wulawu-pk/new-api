@@ -99,7 +99,7 @@ export const GROUP_META: Record<string, GroupMeta> = {
   },
   'gemini-tavern': {
     nameKey: 'Gemini Tavern',
-    noteKey: 'For role-play; gemini-4-hydrogen only.',
+    noteKey: 'For role-play; gemini-4-hydrogen / gemini-4-helium.',
   },
   'grok-ultra': {
     nameKey: 'Grok Ultra',
