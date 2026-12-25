@@ -105,6 +105,23 @@ func TestRelayRouterRegistersClaudeTokenCountingEndpoint(t *testing.T) {
 	t.Fatal("POST /v1/messages/count_tokens route is not registered")
 }
 
+func TestAPIRouterRegistersAffInvitees(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	SetApiRouter(engine)
+
+	const path = "/api/user/aff/invitees"
+	for _, route := range engine.Routes() {
+		if route.Method == http.MethodGet && route.Path == path {
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+			assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+			return
+		}
+	}
+	require.FailNow(t, "GET /api/user/aff/invitees route is not registered")
+}
+
 func setupRelayRouterTestDB(t *testing.T) {
 	t.Helper()
 

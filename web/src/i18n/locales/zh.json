@@ -1881,6 +1881,7 @@
     "Failed to load channel": "渠道加载失败",
     "Failed to load enabled models": "获取启用模型失败",
     "Failed to load image": "无法加载图像",
+    "Failed to load invited users": "加载已邀请用户失败",
     "Failed to load key status": "加载密钥状态失败",
     "Failed to load login sessions": "加载登录会话失败",
     "Failed to load logs": "加载日志失败",

@@ -1881,6 +1881,7 @@
     "Failed to load channel": "Failed to load channel",
     "Failed to load enabled models": "Failed to load enabled models",
     "Failed to load image": "Failed to load image",
+    "Failed to load invited users": "Failed to load invited users",
     "Failed to load key status": "Failed to load key status",
     "Failed to load login sessions": "Failed to load login sessions",
     "Failed to load logs": "Failed to load logs",
