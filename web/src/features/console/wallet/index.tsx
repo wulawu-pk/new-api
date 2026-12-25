@@ -52,6 +52,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { SELF_USER_QUERY_KEY, useSelfUser } from '../hooks/use-self-user'
 import { ConsolePageHeader } from '../shell/console-shell'
+import { InviteesPane } from './components/invitees-pane'
 import { OnlineTopupPane } from './components/online-topup-pane'
 import { RedeemPane } from './components/redeem-pane'
 import { ReferralPane } from './components/referral-pane'
@@ -217,7 +218,10 @@ export function ConsoleWallet(
       </div>
 
       {self.data && isReferralPartner(self.data) && (
-        <ReferralPane user={self.data} />
+        <>
+          <ReferralPane user={self.data} />
+          <InviteesPane />
+        </>
       )}
 
       <Pane title={<b>{t('Top-up history')}</b>}>

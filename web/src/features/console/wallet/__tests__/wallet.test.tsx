@@ -38,10 +38,15 @@ import { ConsoleWallet } from '..'
 import { renderConsole } from '../../__tests__/render-console'
 import { OnlineTopupPane } from '../components/online-topup-pane'
 import { mergeHistory, methodLabel, redeemRowFromLog } from '../lib/history'
+import * as inviteesApi from '../lib/invitees'
 import { cryptoCoins, networksOf, regularMethods } from '../lib/pay-methods'
 
 vi.mock('@/features/profile/api', () => ({ getUserProfile: vi.fn() }))
 vi.mock('@/features/usage-logs/api', () => ({ getUserLogs: vi.fn() }))
+vi.mock('../lib/invitees', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/invitees')>()),
+  getInvitees: vi.fn(),
+}))
 vi.mock('@/features/wallet/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/wallet/api')>()),
   getTopupInfo: vi.fn(),
@@ -284,6 +289,17 @@ describe('console wallet page', () => {
   })
 })
 
+const INVITEES_EMPTY: inviteesApi.InviteesPage = {
+  total: 0,
+  offset: 0,
+  limit: 20,
+  share_rate: null,
+  month_start: 0,
+  month_commission_quota: null,
+  total_commission_quota: null,
+  items: [],
+}
+
 describe('console wallet: referral pane', () => {
   function withUser(fields: Record<string, unknown>) {
     vi.mocked(profileApi.getUserProfile).mockResolvedValue({
@@ -308,6 +324,10 @@ describe('console wallet: referral pane', () => {
     vi.mocked(logsApi.getUserLogs).mockResolvedValue({
       success: true,
       data: { items: [], total: 0, page: 1, page_size: 20 },
+    })
+    vi.mocked(inviteesApi.getInvitees).mockResolvedValue({
+      success: true,
+      data: INVITEES_EMPTY,
     })
   }
 
@@ -405,6 +425,120 @@ describe('console wallet: referral pane', () => {
       expect(error).toHaveBeenCalledWith('not enough referral credit')
     )
     error.mockRestore()
+  })
+
+  it('does not load invitees for a regular user', async () => {
+    withUser({})
+    renderConsole(<ConsoleWallet />)
+    await screen.findByText(/No top-ups yet/)
+    expect(screen.queryByText('Invitees')).toBeNull()
+    expect(inviteesApi.getInvitees).not.toHaveBeenCalled()
+  })
+
+  it('lists masked invitees with live commission estimates', async () => {
+    withUser({ aff_code: 'openprice', aff_count: 2 })
+    vi.mocked(inviteesApi.getInvitees).mockResolvedValue({
+      success: true,
+      data: {
+        ...INVITEES_EMPTY,
+        total: 2,
+        share_rate: 0.1,
+        month_commission_quota: 1_000_000,
+        total_commission_quota: 1_500_000,
+        items: [
+          {
+            email: '3***@q***.com',
+            created_at: 1_765_950_851,
+            month_commission_quota: 500_000,
+            total_commission_quota: 1_000_000,
+          },
+          {
+            email: 's***@1***.com',
+            created_at: 1_765_940_000,
+            month_commission_quota: 0,
+            total_commission_quota: 0,
+          },
+        ],
+      },
+    })
+    renderConsole(<ConsoleWallet />)
+
+    expect(await screen.findByText('3***@q***.com')).toBeInTheDocument()
+    expect(screen.getByText('s***@1***.com')).toBeInTheDocument()
+    expect(screen.getByText('Invitees')).toBeInTheDocument()
+    expect(screen.getByText('10%')).toBeInTheDocument()
+    expect(screen.getAllByText(formatQuota(1_000_000)).length).toBeGreaterThan(
+      0
+    )
+    expect(screen.getAllByText(formatQuota(500_000)).length).toBeGreaterThan(0)
+    expect(inviteesApi.getInvitees).toHaveBeenCalledWith(1)
+    // No pagination for a single page.
+    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull()
+  })
+
+  it('hides the estimate for an account without a commission rule', async () => {
+    withUser({ aff_code: 'VERIDROP' })
+    vi.mocked(inviteesApi.getInvitees).mockResolvedValue({
+      success: true,
+      data: {
+        ...INVITEES_EMPTY,
+        total: 1,
+        items: [
+          {
+            email: 'a***@g***.com',
+            created_at: 1_765_950_851,
+            month_commission_quota: null,
+            total_commission_quota: null,
+          },
+        ],
+      },
+    })
+    renderConsole(<ConsoleWallet />)
+
+    expect(await screen.findByText('a***@g***.com')).toBeInTheDocument()
+    expect(screen.queryByText('Estimated this month')).toBeNull()
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('pages through invitees', async () => {
+    withUser({ aff_code: 'openprice', aff_count: 45 })
+    vi.mocked(inviteesApi.getInvitees).mockImplementation(async (page) => ({
+      success: true,
+      data: {
+        ...INVITEES_EMPTY,
+        total: 45,
+        share_rate: '0.10',
+        items: [
+          {
+            email: `p${page}***@q***.com`,
+            created_at: 1_765_950_851,
+            month_commission_quota: 0,
+            total_commission_quota: 0,
+          },
+        ],
+      },
+    }))
+    const user = userEvent.setup()
+    renderConsole(<ConsoleWallet />)
+
+    expect(await screen.findByText('p1***@q***.com')).toBeInTheDocument()
+    expect(screen.getByText('1 / 3')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Next page' }))
+    expect(await screen.findByText('p2***@q***.com')).toBeInTheDocument()
+    expect(inviteesApi.getInvitees).toHaveBeenLastCalledWith(2)
+  })
+
+  it('shows a retryable error when invitees fail to load', async () => {
+    withUser({ aff_code: 'openprice', aff_count: 1 })
+    vi.mocked(inviteesApi.getInvitees).mockResolvedValue({
+      success: false,
+      message: 'Failed to load invited users',
+    })
+    renderConsole(<ConsoleWallet />)
+
+    expect(
+      await screen.findByText('/api/user/aff/invitees')
+    ).toBeInTheDocument()
   })
 })
 
