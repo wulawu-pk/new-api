@@ -54,6 +54,11 @@ export const GROUP_META: Record<string, GroupMeta> = {
     noteKey:
       'Anti-degradation tech applied. Low price; every request carries about 20K extra tokens of system prompt.',
   },
+  'gpt-2x': {
+    nameKey: 'GPT 2x · Jailbreak',
+    noteKey:
+      'Custom jailbreak prompt; every request carries about 8K extra tokens of system prompt.',
+  },
   'claude-kiro': {
     nameKey: 'Claude kiro',
     noteKey:
