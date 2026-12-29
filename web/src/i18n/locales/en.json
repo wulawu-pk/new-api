@@ -5523,7 +5523,7 @@
     "GPT Main": "GPT Main",
     "Anti-degradation tech applied. Low price; every request carries about 20K extra tokens of system prompt.": "Anti-degradation tech applied. Low price; every request carries about 20K extra tokens of system prompt.",
     "GPT 2x · Jailbreak": "GPT 2x · Jailbreak",
-    "Custom jailbreak prompt; every request carries about 8K extra tokens of system prompt.": "Custom jailbreak prompt; every request carries about 8K extra tokens of system prompt.",
+    "Activation word: 你好; every request carries about 8K extra tokens of system prompt.": "Activation word: 你好; every request carries about 8K extra tokens of system prompt.",
     "Claude kiro": "Claude kiro",
     "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.": "Anti-degradation patched for full-strength output. Billed per credit, not per token; credits are not proportional to tokens. Works with any client.",
     "Claude ccmax": "Claude ccmax",
