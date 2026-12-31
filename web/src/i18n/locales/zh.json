@@ -5627,6 +5627,8 @@
     "{{count}} announcements deleted. Click \"Save Settings\" to apply.": "已删除 {{count}} 条公告。点击「保存设置」以应用。",
     "Gemini SDK base URL": "Gemini SDK 基础地址",
     "Gemini REST /v1beta": "Gemini REST /v1beta",
-    "Top up ¥1 = $1 credit": "充值 ¥1 = $1 额度"
+    "Top up ¥1 = $1 credit": "充值 ¥1 = $1 额度",
+    "DeepSeek Jailbreak": "DeepSeek 破甲",
+    "Chat and Responses supported. Fixed pricing all day at ×0.6. Each request adds about 4K prompt tokens, billed as input. No activation word required.": "支持 Chat 和 Responses，全天固定计费，倍率 ×0.6。每次附带约 4 千 token 提示词，计入输入。无需激活词。"
   }
 }

@@ -5627,6 +5627,8 @@
     "{{count}} announcements deleted. Click \"Save Settings\" to apply.": "{{count}} announcements deleted. Click \"Save Settings\" to apply.",
     "Gemini SDK base URL": "Gemini SDK base URL",
     "Gemini REST /v1beta": "Gemini REST /v1beta",
-    "Top up ¥1 = $1 credit": "Top up ¥1 = $1 credit"
+    "Top up ¥1 = $1 credit": "Top up ¥1 = $1 credit",
+    "DeepSeek Jailbreak": "DeepSeek Jailbreak",
+    "Chat and Responses supported. Fixed pricing all day at ×0.6. Each request adds about 4K prompt tokens, billed as input. No activation word required.": "Chat and Responses supported. Fixed pricing all day at ×0.6. Each request adds about 4K prompt tokens, billed as input. No activation word required."
   }
 }
