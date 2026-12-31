@@ -5629,6 +5629,6 @@
     "Gemini REST /v1beta": "Gemini REST /v1beta",
     "Top up ¥1 = $1 credit": "充值 ¥1 = $1 额度",
     "DeepSeek Jailbreak": "DeepSeek 破甲",
-    "Chat and Responses supported. Fixed pricing all day at ×0.6. Each request adds about 4K prompt tokens, billed as input. No activation word required.": "支持 Chat 和 Responses，全天固定计费，倍率 ×0.6。每次附带约 4 千 token 提示词，计入输入。无需激活词。"
+    "Celebrate 2027. Free during the event until the event quota runs out. Chat and Responses supported.": "庆祝 2027，活动期间免费，直到本次活动额度用完。支持 Chat 和 Responses。"
   }
 }

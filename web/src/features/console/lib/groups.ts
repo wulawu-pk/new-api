@@ -118,7 +118,7 @@ export const GROUP_META: Record<string, GroupMeta> = {
   'deepseek-jailbreak': {
     nameKey: 'DeepSeek Jailbreak',
     noteKey:
-      'Chat and Responses supported. Fixed pricing all day at ×0.6. Each request adds about 4K prompt tokens, billed as input. No activation word required.',
+      'Celebrate 2027. Free during the event until the event quota runs out. Chat and Responses supported.',
   },
   'image-all': {
     nameKey: 'Images · Video',
