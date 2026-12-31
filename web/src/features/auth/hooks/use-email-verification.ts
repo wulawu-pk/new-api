@@ -77,6 +77,7 @@ export function useEmailVerification(options?: UseEmailVerificationOptions) {
       )
       return false
     } catch (_error) {
+      if (options?.onRejected?.(_error)) return false
       handleServerError(
         AuthOperationError.from(
           _error,

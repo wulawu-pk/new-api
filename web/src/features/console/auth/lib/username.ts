@@ -19,8 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * Sign-up asks only for an email (sign-in accepts email or username), but
  * new-api requires a unique username of at most 20 characters. Derive one
- * from the email's local part plus a random suffix; a collision is retried
- * by the caller with a new suffix.
+ * from the email's local part plus a random suffix.
  */
 export function deriveUsername(
   email: string,

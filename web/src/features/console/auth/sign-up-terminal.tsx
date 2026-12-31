@@ -55,7 +55,6 @@ import {
 } from './components/auth-parts'
 import { SignupOfferNotice } from './components/signup-offer-notice'
 import { useAuthMotion } from './hooks/use-auth-motion'
-import { emailRejectionMessage } from './lib/email-rejection'
 import {
   planFromSearch,
   readPendingPlan,
@@ -64,8 +63,6 @@ import {
 import { deriveUsername, isEmail } from './lib/username'
 
 type Errors = { account?: string; password?: string; code?: string }
-
-const USERNAME_TAKEN = 'Username already exists or has been deleted'
 
 /**
  * Sign-up dialog of the v3 console. When email verification is on, the
@@ -88,6 +85,7 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [agreed, setAgreed] = useState(false)
+  const [refused, setRefused] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
   const [stage, setStage] = useState<'form' | 'signing-in'>('form')
   const pendingLogin = useRef<{ username: string; password: string } | null>(
@@ -110,21 +108,16 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
   const encrypt = status?.password_login_encryption_enabled === true
   const redirectTo = plan ? '/keys' : props.search.redirect
 
-  // A refused address (temporary mailbox, domain policy) is the email
-  // field's problem, so say it there instead of in a passing toast.
-  function showEmailRejection(response: unknown): boolean {
-    const reason = emailRejectionMessage(response)
-    if (!reason) return false
-    setErrors((e) => ({ ...e, account: reason }))
+  function showRefusal() {
+    setRefused(true)
     motion.fail()
-    document.querySelector<HTMLElement>('#auth-user')?.focus()
     return true
   }
 
   const verification = useEmailVerification({
     turnstileToken: turnstile.turnstileToken,
     validateTurnstile: turnstile.validateTurnstile,
-    onRejected: showEmailRejection,
+    onRejected: showRefusal,
   })
 
   const refreshTurnstile = () => {
@@ -196,6 +189,7 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault()
     if (motion.busy) return
+    setRefused(false)
     const next = validate()
     setErrors(next)
     if (next.account || next.password || next.code) {
@@ -218,8 +212,8 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
     motion.begin()
     relay.current?.burst()
     try {
-      let username = emailMode ? deriveUsername(account) : account.trim()
-      let res = await register({
+      const username = emailMode ? deriveUsername(account) : account.trim()
+      const res = await register({
         username,
         password,
         email: emailMode ? account.trim() : undefined,
@@ -227,28 +221,8 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
         aff_code: getAffiliateCode(),
         turnstile: token,
       })
-      // A derived username can collide; retry once with a new suffix. The
-      // Turnstile token was used, so this only works without Turnstile.
-      if (
-        !res.success &&
-        emailMode &&
-        res.message === USERNAME_TAKEN &&
-        !turnstile.isTurnstileEnabled
-      ) {
-        username = deriveUsername(account)
-        res = await register({
-          username,
-          password,
-          email: account.trim(),
-          verification_code: code.trim(),
-          aff_code: getAffiliateCode(),
-        })
-      }
-      await motion.settle()
       if (!res.success) {
-        if (showEmailRejection(res)) return
-        motion.fail()
-        handleServerError(createServerError(res, t('Failed to create account')))
+        showRefusal()
         return
       }
       const credentials = { username, password }
@@ -279,15 +253,13 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
         return
       }
       await signInAfterRegister(credentials, '')
-    } catch (error: unknown) {
-      motion.fail()
-      handleServerError(
-        AuthOperationError.from(error, t('Failed to create account'))
-      )
+    } catch {
+      showRefusal()
     }
   }
 
   async function sendCode() {
+    setRefused(false)
     if (!isEmail(account)) {
       setErrors((e) => ({
         ...e,
@@ -296,7 +268,8 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
       motion.fail()
       return
     }
-    if (await verification.sendCode(account.trim())) refreshTurnstile()
+    await verification.sendCode(account.trim())
+    refreshTurnstile()
   }
 
   let sendLabel = t('Send')
@@ -323,7 +296,17 @@ export function SignUpTerminal(props: { search: AuthSearch }) {
             )}
       </p>
       {plan && <PlanBox plan={plan} mode='up' />}
-      <form noValidate onSubmit={onSubmit} className='flex flex-col gap-4'>
+      <form
+        noValidate
+        onSubmit={onSubmit}
+        onInput={() => setRefused(false)}
+        className='flex flex-col gap-4'
+      >
+        {refused && (
+          <p role='alert' className='text-destructive m-0 text-sm'>
+            {t('Registration could not be completed. Please try again later.')}
+          </p>
+        )}
         <TermField
           id='auth-user'
           label={emailMode ? t('Email') : t('Username')}

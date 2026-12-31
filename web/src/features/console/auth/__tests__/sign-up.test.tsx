@@ -206,7 +206,7 @@ describe('terminal sign-up: where it lands', () => {
   })
 })
 
-describe('terminal sign-up: temporary email', () => {
+describe('terminal sign-up: uniform refusal', () => {
   const DISPOSABLE =
     'Temporary email addresses are not supported. Please use a regular email address.'
 
@@ -219,51 +219,61 @@ describe('terminal sign-up: temporary email', () => {
     return view
   }
 
-  it('marks the email field when sending the code is refused', async () => {
-    vi.mocked(authApi.sendEmailVerification).mockResolvedValue({
-      success: false,
-      message: DISPOSABLE,
-      code: 'EMAIL_DISPOSABLE_REJECTED',
-    } as never)
-    const user = userEvent.setup()
-    renderEmailSignUp()
+  const GENERIC = 'Registration could not be completed. Please try again later.'
 
-    await user.type(await screen.findByLabelText('Email'), 'a@euploading.com')
-    await user.click(screen.getByRole('button', { name: 'Send' }))
+  it.each(['refused', 'transport'])(
+    'masks code delivery errors: %s',
+    async (kind) => {
+      const send = vi.mocked(authApi.sendEmailVerification)
+      if (kind === 'transport')
+        send.mockRejectedValueOnce(new Error(DISPOSABLE))
+      else
+        send.mockResolvedValueOnce({
+          success: false,
+          message: DISPOSABLE,
+          code: 'EMAIL_DISPOSABLE_REJECTED',
+        } as never)
+      const user = userEvent.setup()
+      renderEmailSignUp()
+      await user.type(await screen.findByLabelText('Email'), 'a@example.org')
+      await user.click(screen.getByRole('button', { name: 'Send' }))
+      expect(await screen.findByText(GENERIC)).toBeInTheDocument()
+      expect(screen.queryByText(DISPOSABLE)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+      await user.type(screen.getByLabelText('Email'), 'x')
+      expect(screen.queryByText(GENERIC)).not.toBeInTheDocument()
+    }
+  )
 
-    expect(await screen.findByText(DISPOSABLE)).toBeInTheDocument()
-    expect(screen.getByLabelText('Email')).toHaveAttribute(
-      'aria-invalid',
-      'true'
-    )
-    expect(screen.getByLabelText('Email')).toHaveFocus()
-    // No countdown: the visitor can send again right after fixing the email.
-    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
-
-    await user.type(screen.getByLabelText('Email'), 'x')
-    expect(screen.queryByText(DISPOSABLE)).not.toBeInTheDocument()
-  })
-
-  it('marks the email field when registration is refused', async () => {
-    vi.mocked(authApi.register).mockResolvedValue({
-      success: false,
-      message: DISPOSABLE,
-      message_key: DISPOSABLE,
-    } as never)
-    const user = userEvent.setup()
-    renderEmailSignUp()
-
-    await user.type(await screen.findByLabelText('Email'), 'a@euploading.com')
-    await user.type(screen.getByLabelText('Password'), 'secret-pass')
-    await user.type(screen.getByLabelText('Email verification code'), '123456')
-    await user.click(screen.getByRole('button', { name: 'Sign up' }))
-
-    expect(await screen.findByText(DISPOSABLE)).toBeInTheDocument()
-    expect(screen.getByLabelText('Email')).toHaveAttribute(
-      'aria-invalid',
-      'true'
-    )
-    expect(authApi.register).toHaveBeenCalledTimes(1)
-    expect(authApi.login).not.toHaveBeenCalled()
-  })
+  it.each(['refused', 'transport', 'conflict'])(
+    'masks registration errors: %s',
+    async (kind) => {
+      const register = vi.mocked(authApi.register)
+      const message =
+        kind === 'conflict'
+          ? 'Username already exists or has been deleted'
+          : DISPOSABLE
+      if (kind === 'transport')
+        register.mockRejectedValueOnce(new Error(message))
+      else
+        register.mockResolvedValue({
+          success: false,
+          message,
+          message_key: message,
+        } as never)
+      const user = userEvent.setup()
+      renderEmailSignUp()
+      await user.type(await screen.findByLabelText('Email'), 'a@example.org')
+      await user.type(screen.getByLabelText('Password'), 'secret-pass')
+      await user.type(
+        screen.getByLabelText('Email verification code'),
+        '123456'
+      )
+      await user.click(screen.getByRole('button', { name: 'Sign up' }))
+      expect(await screen.findByText(GENERIC)).toBeInTheDocument()
+      expect(screen.queryByText(message)).not.toBeInTheDocument()
+      expect(authApi.register).toHaveBeenCalledTimes(1)
+      expect(authApi.login).not.toHaveBeenCalled()
+    }
+  )
 })

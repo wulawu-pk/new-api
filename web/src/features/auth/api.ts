@@ -254,6 +254,8 @@ export async function register(payload: RegisterPayload): Promise<ApiResponse> {
     `/api/user/register`,
     { ...payload, ...device },
     {
+      skipAuthRefresh: true,
+      skipErrorHandler: true,
       params: { turnstile: payload.turnstile ?? '' },
     }
   )
@@ -266,6 +268,8 @@ export async function sendEmailVerification(
   turnstile?: string
 ): Promise<ApiResponse> {
   const res = await api.get('/api/verification', {
+    skipAuthRefresh: true,
+    skipErrorHandler: true,
     params: { email, turnstile },
   })
   return res.data
