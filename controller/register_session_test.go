@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,7 @@ func setupRegisterSessionTest(t *testing.T) *gin.Engine {
 		common.PasswordLoginEnabled, common.PasswordLoginEncryptionEnabled, constant.GenerateDefaultToken = login, encryption, generate
 	})
 	router := gin.New()
-	router.POST("/api/user/register", Register)
+	router.POST("/api/user/register", middleware.SignupReply(), Register)
 	router.POST("/api/user/login", Login)
 	router.GET("/api/user/self", middleware.UserAuth(), GetSelf)
 	return router
@@ -187,23 +188,19 @@ func TestRegisterSessionRespectsDisabledPasswordLogin(t *testing.T) {
 }
 
 func TestRegisterSessionRejectedInput(t *testing.T) {
-	for _, test := range []struct {
-		name, message string
-	}{
-		{"duplicate username", "Username already exists or has been deleted"},
-		{"incorrect code", "Verification code is incorrect or has expired"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
+	for _, name := range []string{"duplicate username", "incorrect code"} {
+		t.Run(name, func(t *testing.T) {
 			router := setupRegisterSessionTest(t)
 			body := registerSessionBody
-			if test.name == "duplicate username" {
+			if name == "duplicate username" {
 				require.NoError(t, model.DB.Create(&model.User{Username: "signup-user"}).Error)
 			} else {
 				body = strings.Replace(body, "test-code", "invalid-code", 1)
 			}
 			response, result := registerSessionRequest(t, router, body)
 			assert.False(t, result.Success)
-			assert.Equal(t, test.message, result.MessageKey)
+			assert.Empty(t, result.MessageKey)
+			assert.True(t, bytes.Contains(response.Body.Bytes(), []byte(`"code":"SIGNUP_NOT_COMPLETED"`)))
 			assert.Empty(t, result.Data)
 			assertNoRegisterSession(t, response)
 		})

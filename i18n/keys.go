@@ -4,7 +4,8 @@ package i18n
 // errors returned to AI clients, emails and notifications. Web console messages
 // are not listed here; the web console translates them (see common.Message).
 
-// Account email policy translations, available to backend callers.
+// Account policy and public registration responses.
+const MsgSignupNotCompleted = "account.signup_not_completed"
 const MsgAccountEmailDisposable = "account.email_disposable"
 
 // Errors returned to AI clients

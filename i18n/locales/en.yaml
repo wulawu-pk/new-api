@@ -1,6 +1,7 @@
 # English translations
 
 account.email_disposable: "Temporary email addresses are not supported. Please use a regular email address."
+account.signup_not_completed: "Registration could not be completed. Please try again later."
 
 # Errors returned to AI clients
 common.database_error: "Database error, please contact the administrator"

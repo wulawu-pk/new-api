@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+const signupFailureEN = `{"code":"SIGNUP_NOT_COMPLETED","message":"Registration could not be completed. Please try again later.","success":false}`
 
 const disposableEmailMessage = "Temporary email addresses are not supported. Please use a regular email address."
 
@@ -73,11 +76,12 @@ func TestSendEmailVerificationRejectsDisposableBeforeDeliveryAndCode(t *testing.
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"test-email"}`)), Header: make(http.Header)}, nil
 	})
 	response := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(response)
-	c.Request = httptest.NewRequest(http.MethodGet, "/api/verification?email=Person%40Inbox.Mailinator.com", nil)
-	SendEmailVerification(c)
+	r := gin.New()
+	r.GET("/api/verification", middleware.SignupReply(), SendEmailVerification)
+	req := httptest.NewRequest(http.MethodGet, "/api/verification?email=Person%40Inbox.Mailinator.com", nil)
+	r.ServeHTTP(response, req)
 	assert.Equal(t, http.StatusOK, response.Code)
-	assert.JSONEq(t, `{"success":false,"code":"EMAIL_DISPOSABLE_REJECTED","message":"`+disposableEmailMessage+`","message_key":"`+disposableEmailMessage+`"}`, response.Body.String())
+	assert.True(t, response.Body.String() == signupFailureEN)
 	assert.Equal(t, 1, *calls)
 	assert.Zero(t, mailCalls)
 	assert.True(t, common.VerifyCodeWithKey(email, "existing-code", common.EmailVerificationPurpose), "must not register a replacement code")
@@ -94,11 +98,12 @@ func TestRegisterRejectsDisposableBeforeVerificationAndUserCreation(t *testing.T
 			common.RegisterVerificationCodeWithKey(email, "valid-code", common.EmailVerificationPurpose)
 			t.Cleanup(func() { common.DeleteKey(email, common.EmailVerificationPurpose) })
 			response := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(response)
-			c.Request = httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(`{"username":"disposable-user","password":"regular-password","email":"Person@Mailinator.com","verification_code":"`+code+`"}`))
-			Register(c)
+			r := gin.New()
+			r.POST("/api/user/register", middleware.SignupReply(), Register)
+			req := httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(`{"username":"disposable-user","password":"regular-password","email":"Person@Mailinator.com","verification_code":"`+code+`"}`))
+			r.ServeHTTP(response, req)
 			assert.Equal(t, http.StatusOK, response.Code)
-			assert.JSONEq(t, `{"success":false,"message":"`+disposableEmailMessage+`","message_key":"`+disposableEmailMessage+`"}`, response.Body.String())
+			assert.True(t, response.Body.String() == signupFailureEN)
 			assert.Equal(t, 1, *calls)
 			var count int64
 			require.NoError(t, model.DB.Model(&model.User{}).Count(&count).Error)
