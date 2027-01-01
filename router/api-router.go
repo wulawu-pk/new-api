@@ -22,8 +22,8 @@ func SetApiRouter(router *gin.Engine) {
 	guards := []gin.HandlerFunc{middleware.AccessTokenAudit(), middleware.BodyStorageCleanup(), middleware.GlobalAPIRateLimit()}
 	signup := apiRouter.Group("", middleware.SignupReply())
 	signup.Use(guards...)
-	signup.GET("/verification", middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendEmailVerification)
-	signup.POST("/user/register", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), controller.Register)
+	signup.GET("/verification", middleware.EmailVerificationRateLimit(), middleware.SignupGate("verify"), middleware.TurnstileCheck(), controller.SendEmailVerification)
+	signup.POST("/user/register", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.SignupGate("register"), middleware.TurnstileCheck(), controller.Register)
 
 	apiRouter.Use(guards...)
 	{

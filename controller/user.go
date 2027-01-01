@@ -256,6 +256,11 @@ func Register(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid input {{error}}", map[string]any{"error": err.Error()})
 		return
 	}
+	device, fp := model.SignupDeviceToken(user.DeviceId), model.SignupDeviceToken(user.DeviceFingerprint)
+	if !middleware.SignupDeviceAllowed(c, device, fp) {
+		c.AbortWithStatusJSON(http.StatusOK, gin.H{"success": false})
+		return
+	}
 	if common.EmailVerificationEnabled {
 		if user.Email == "" || user.VerificationCode == "" {
 			common.ApiErrorT(c, "Email verification is enabled, please enter email address and verification code")
@@ -302,9 +307,9 @@ func Register(c *gin.Context) {
 		InviterId:   inviterId,
 		Role:        common.RoleCommonUser, // 明确设置角色为普通用户
 		SignupIP:    c.ClientIP(),
-		// Device signals only feed the signup-gift guard; never stored.
-		DeviceId:          model.SignupDeviceToken(user.DeviceId),
-		DeviceFingerprint: model.SignupDeviceToken(user.DeviceFingerprint),
+		// Reuse the sanitized signals for the gift guard.
+		DeviceId:          device,
+		DeviceFingerprint: fp,
 	}
 	if common.EmailVerificationEnabled {
 		cleanUser.Email = user.Email
