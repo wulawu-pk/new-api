@@ -101,6 +101,10 @@ func TestRegisterRejectsDisposableBeforeVerificationAndUserCreation(t *testing.T
 			r := gin.New()
 			r.POST("/api/user/register", middleware.SignupReply(), Register)
 			req := httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(`{"username":"disposable-user","password":"regular-password","email":"Person@Mailinator.com","verification_code":"`+code+`"}`))
+			// SQLite lacks the risk function. A browser still reaches email validation;
+			// an unidentified client is intentionally stopped earlier during an outage.
+			req.Header.Set("User-Agent", "Mozilla/5.0 Chrome/159.0")
+			req.Header.Set("Sec-Fetch-Mode", "cors")
 			r.ServeHTTP(response, req)
 			assert.Equal(t, http.StatusOK, response.Code)
 			assert.True(t, response.Body.String() == signupFailureEN)
