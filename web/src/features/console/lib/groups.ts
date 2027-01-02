@@ -115,6 +115,10 @@ export const GROUP_META: Record<string, GroupMeta> = {
     noteKey:
       'Weekdays 9–12 and 14–18 Beijing time cost ×2; off-peak prices are shown. Chat API only.',
   },
+  'ds-self': {
+    nameKey: 'ds Self-hosted',
+    noteKey: 'Self-hosted, uncensored',
+  },
   'deepseek-jailbreak': {
     nameKey: 'DeepSeek Jailbreak',
     noteKey:

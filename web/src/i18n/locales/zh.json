@@ -5629,6 +5629,8 @@
     "Gemini SDK base URL": "Gemini SDK 基础地址",
     "Gemini REST /v1beta": "Gemini REST /v1beta",
     "Top up ¥1 = $1 credit": "充值 ¥1 = $1 额度",
+    "ds Self-hosted": "ds自部署",
+    "Self-hosted, uncensored": "自部署无审查",
     "DeepSeek Jailbreak": "DeepSeek 破甲",
     "Celebrate 2027. Free during the event until the event quota runs out. Chat and Responses supported.": "庆祝 2027，活动期间免费，直到本次活动额度用完。支持 Chat 和 Responses。"
   }
