@@ -124,6 +124,22 @@ func isModelNotFoundText(message string) bool {
 	return false
 }
 
+// Match the entire public notice before URL scrubbing. The link is part of
+// the template, not an allow-list for arbitrary content on the same host.
+func isPublicPolicyNotice(c *gin.Context, err *types.NewAPIError) bool {
+	if (err.StatusCode != http.StatusBadRequest && err.StatusCode != http.StatusBadGateway) ||
+		c == nil || common.GetContextKeyInt(c, constant.ContextKeyChannelType) != constant.ChannelTypeOpenAI ||
+		err.GetErrorType() != types.ErrorTypeOpenAIError || IsViolationFeeCode(err.GetErrorCode()) || err.GetErrorCode() == "gemini_upstream_error" {
+		return false
+	}
+	switch strings.TrimSpace(err.Error()) {
+	case "This content was flagged for possible biological risk. If this seems wrong, try rephrasing your request. We are continuously refining our work in detecting biological risk, and you can read more about our approach in our blog post: https://openai.com/index/preparing-for-future-ai-capabilities-in-biology",
+		"Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: https://platform.openai.com/docs/guides/reasoning#advice-on-prompting":
+		return true
+	}
+	return false
+}
+
 // PublicUpstreamError returns the error a customer may see. Errors produced by
 // new-api itself are returned unchanged; upstream errors become a new error
 // with a neutral message, a standard type/code and, where the upstream status
@@ -140,6 +156,11 @@ func PublicUpstreamError(c *gin.Context, err *types.NewAPIError) *types.NewAPIEr
 	status := err.StatusCode
 	var message, kind string
 	switch {
+	case isPublicPolicyNotice(c, err):
+		message, kind = strings.TrimSpace(original), "invalid_request_error"
+		if status == http.StatusBadGateway {
+			kind = "api_error"
+		}
 	case status == http.StatusTooManyRequests:
 		message, kind = i18n.T(c, i18n.MsgRelayUpstreamRateLimited), "rate_limit_error"
 	case status == http.StatusUnauthorized || status == http.StatusPaymentRequired || status == http.StatusForbidden:

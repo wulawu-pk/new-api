@@ -110,6 +110,64 @@ func TestPublicUpstreamErrorKeepsUsefulRequestErrors(t *testing.T) {
 	assert.Equal(t, "Unsupported parameter: temperature. See", scrubbed.Error())
 }
 
+const (
+	sampleRiskNotice  = "This content was flagged for possible biological risk. If this seems wrong, try rephrasing your request. We are continuously refining our work in detecting biological risk, and you can read more about our approach in our blog post: https://openai.com/index/preparing-for-future-ai-capabilities-in-biology"
+	sampleUsageNotice = "Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt: https://platform.openai.com/docs/guides/reasoning#advice-on-prompting"
+)
+
+func TestPublicOpenAIPolicyNotices(t *testing.T) {
+	for _, tc := range []struct {
+		status        int
+		message, kind string
+	}{
+		{400, sampleRiskNotice, "invalid_request_error"},
+		{400, sampleUsageNotice, "invalid_request_error"},
+		{502, sampleUsageNotice, "api_error"},
+	} {
+		for _, lang := range []string{"zh-CN", "en"} {
+			c := maskTestContext(t)
+			c.Request.Header.Set("Accept-Language", lang)
+			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+			body := `{"error":{"message":"` + tc.message + `","code":"private_code","type":"private_type","param":"private_field"}}`
+			raw := RelayErrorHandler(c.Request.Context(), &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(body))}, false)
+			public := PublicUpstreamError(c, NormalizeViolationFeeError(raw))
+			got := public.ToOpenAIError("https://gateway.invalid")
+			assert.Equal(t, tc.message, got.Message)
+			assert.Equal(t, tc.status, public.StatusCode)
+			assert.Equal(t, tc.kind, got.Type)
+			assert.Equal(t, tc.kind, got.Code)
+			assert.Empty(t, got.Param)
+			assert.Equal(t, tc.message, raw.Error())
+			assert.Same(t, public, PublicUpstreamError(c, public))
+		}
+	}
+}
+
+func TestPolicyNoticeRequiresAnExactPublicTemplate(t *testing.T) {
+	c := maskTestContext(t)
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+	for _, msg := range []string{
+		sampleRiskNotice + "?key=private", sampleUsageNotice + " (request id: secret)",
+		strings.Replace(sampleRiskNotice, "openai.com", "openai.com.example.org", 1),
+		"channel: " + sampleUsageNotice, "See https://openai.com/",
+	} {
+		for _, status := range []int{400, 502} {
+			plain := PublicUpstreamError(c, upstreamOpenAIError(status, "unknown", "", ""))
+			got := PublicUpstreamError(c, upstreamOpenAIError(status, msg, "", ""))
+			require.Equal(t, plain.Error(), got.Error())
+		}
+	}
+	for _, status := range []int{401, 402, 403, 404, 429, 500, 503} {
+		got := PublicUpstreamError(c, upstreamOpenAIError(status, sampleRiskNotice, "", ""))
+		require.NotContains(t, got.Error(), "openai.com")
+	}
+	fee := upstreamOpenAIError(400, sampleRiskNotice, "", "violation_fee.other")
+	fee.MarkUpstream()
+	require.NotContains(t, PublicUpstreamError(c, fee).Error(), "openai.com")
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeGemini)
+	require.NotContains(t, PublicUpstreamError(c, upstreamOpenAIError(400, sampleRiskNotice, "", "")).Error(), "openai.com")
+}
+
 func TestGeminiOrdinaryBadRequestAndViolationFeeProvenance(t *testing.T) {
 	c := maskTestContext(t)
 	want := i18n.T(c, i18n.MsgRelayUpstreamInvalidRequest)
@@ -203,6 +261,23 @@ func TestProcessChannelErrorLogsNeutralMessageForCustomers(t *testing.T) {
 	assert.NotContains(t, customer.Content, "balance")
 	assert.True(t, strings.Contains(customer.Other, `"status_code":503`), customer.Other)
 	assert.Equal(t, 403, apiErr.StatusCode, "retry and auto-disable still see the upstream status")
+
+	// The customer log also keeps the same public link, but no private metadata.
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+	for _, tc := range []struct {
+		status int
+		msg    string
+	}{{400, sampleRiskNotice}, {502, sampleUsageNotice}} {
+		apiErr := upstreamOpenAIError(tc.status, tc.msg, "private_type", "private_code")
+		apiErr.MarkUpstream()
+		ProcessChannelError(c, types.ChannelError{ChannelId: 7, ChannelName: "private_channel"}, apiErr, &relaycommon.RelayInfo{IsStream: true, StreamStatus: status})
+		rows, _, err := model.GetUserLogs(user.Id, model.LogFilter{}, 0, 1)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Contains(t, rows[0].Content, tc.msg)
+		require.NotContains(t, rows[0].Other, "admin_info")
+		require.NotContains(t, rows[0].Other, "private")
+	}
 }
 
 // An upstream JSON error whose "code" collides with a local new-api ErrorCode
